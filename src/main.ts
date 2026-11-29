@@ -1123,7 +1123,7 @@ function drawLights() {
     const ex = g.x - 5 * big;
     const ey = g.y + 30 - (16 + 37) * big;
     const gr = ctx.createRadialGradient(ex, ey, 0, ex, ey, 14 * big);
-    gr.addColorStop(0, "rgba(255,230,90,.55)");
+    gr.addColorStop(0, "rgba(255,230,90,.4)");
     gr.addColorStop(1, "rgba(255,230,90,0)");
     ctx.fillStyle = gr;
     ctx.fillRect(ex - 14 * big, ey - 14 * big, 28 * big, 28 * big);
@@ -1576,14 +1576,18 @@ function drawLevels() {
     gr.addColorStop(1, "#6e4428");
     fs(ctx, open ? gr : "#5a5048", 3);
     if (open) {
+      ctx.save();
+      rr(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, 12);
+      ctx.clip();
       drawVeg(ctx, i === 0 ? "ravanello" : (seedsFor(i).at(-1) as VegId), r.x + 46, r.y + r.h * 0.5, clock);
-      drawGnome(
-        ctx,
-        { kind: lv.newGnome ?? "base", phase: clock + i, state: "walk", st: 0, armor: 1, maxArmor: 1, hp: 1, maxHp: 1, slow: 0, jumped: false, uid: i },
-        r.x + r.w - 46,
-        r.y + r.h * 0.52 - (lv.newGnome === "re" ? 14 : lv.newGnome === "gnomone" ? 8 : 0),
-        clock,
-      );
+      const gk = lv.newGnome ?? "base";
+      const gsc = gk === "re" ? 0.5 : gk === "gnomone" ? 0.65 : 0.9;
+      ctx.save();
+      ctx.translate(r.x + r.w - 50, r.y + r.h * 0.52 + 30);
+      ctx.scale(gsc, gsc);
+      drawGnome(ctx, { kind: gk, phase: clock + i, state: "walk", st: 0, armor: 1, maxArmor: 1, hp: 1, maxHp: 1, slow: 0, jumped: false, uid: i }, 0, -30, clock);
+      ctx.restore();
+      ctx.restore();
       text(`${i + 1}`, r.x + 22, r.y + 22, 30, "#fff", "center", 6);
       text(lv.name, r.x + r.w / 2, r.y + r.h - 34, lv.name.length > 16 ? 19 : 22, "#fff6dc", "center", 5);
       text(save.done[i] ? `Fatto · ${save.best[i]} punti` : save.best[i] ? `Record ${save.best[i]}` : "Da giocare", r.x + r.w / 2, r.y + r.h - 12, 15, save.done[i] ? "#c8f5a0" : "#fff6dc", "center", 4);
@@ -1688,7 +1692,7 @@ function drawEnd() {
   y += 20;
   if (won && unlockedNow) {
     const v = VEG[unlockedNow];
-    const cr = { x: r.x + 40, y: y + 8, w: r.w - 80, h: L.wide ? 92 : 104 };
+    const cr = { x: r.x + 40, y: y + 8, w: r.w - 80, h: 108 };
     rr(ctx, cr.x, cr.y, cr.w, cr.h, 12);
     fs(ctx, "#fffaf0", 3);
     const pulse = 1 + Math.sin(clock * 4) * 0.05;
@@ -1697,9 +1701,9 @@ function drawEnd() {
     ctx.scale(pulse, pulse);
     drawVeg(ctx, unlockedNow, 0, -14, clock);
     ctx.restore();
-    text("Nuovo ortaggio!", cr.x + 108, cr.y + 22, 18, "#c0571a", "left");
-    text(v.name, cr.x + 108, cr.y + 46, 26, "#4a2e1a", "left");
-    wrap(v.desc, cr.w - 124, 16).forEach((ln, i) => text(ln, cr.x + 108, cr.y + 70 + i * 18, 16, "#6a4a2a", "left", 0, BODY));
+    text("Nuovo ortaggio!", cr.x + 108, cr.y + 20, 18, "#c0571a", "left");
+    text(v.name, cr.x + 108, cr.y + 44, 26, "#4a2e1a", "left");
+    wrap(v.desc, cr.w - 124, 16).forEach((ln, i) => text(ln, cr.x + 108, cr.y + 68 + i * 18, 16, "#6a4a2a", "left", 0, BODY));
     y = cr.y + cr.h;
   }
   y += 22;

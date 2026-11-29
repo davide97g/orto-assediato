@@ -577,6 +577,17 @@ export function drawGnome(c: Ctx, g: GnomePose, x: number, y: number, time: numb
   // naso
   ell(c, -8, 1, 5, 4.2);
   fs(c, "#c99a8a", 2.2);
+  // occhiaie da zombie e una cucitura sulla guancia
+  ell(c, -6, -4, 10, 6);
+  c.fillStyle = "rgba(60,80,50,.45)";
+  c.fill();
+  c.beginPath();
+  c.moveTo(4, 2);
+  c.lineTo(10, -2);
+  for (const k of [5.5, 8]) (c.moveTo(k, -2.5), c.lineTo(k + 1.5, 2));
+  c.lineWidth = 1.3;
+  c.strokeStyle = "#4a3a30";
+  c.stroke();
   // occhi che brillano
   const sad = g.state === "cross";
   eyeZ(c, -8, -5, 3.6, sad, time);
@@ -611,19 +622,19 @@ export function drawGnome(c: Ctx, g: GnomePose, x: number, y: number, time: numb
     // vaso di coccio rovesciato
     const k = g.armor / g.maxArmor;
     c.beginPath();
-    c.moveTo(-16, -2);
-    c.lineTo(15, -2);
-    c.lineTo(11, -26);
-    c.lineTo(-12, -26);
+    c.moveTo(-16, -9);
+    c.lineTo(15, -9);
+    c.lineTo(11, -33);
+    c.lineTo(-12, -33);
     c.closePath();
     fs(c, "#c8643a");
-    rr(c, -18, -6, 35, 7, 2);
+    rr(c, -18, -13, 35, 7, 2);
     fs(c, "#b2532d", 2.4);
-    ell(c, -6, -16, 3, 6, 0.1);
+    ell(c, -6, -23, 3, 6, 0.1);
     c.fillStyle = "rgba(255,190,150,.4)";
     c.fill();
-    if (k < 0.66) crack(c, -9, -24, 1);
-    if (k < 0.33) crack(c, 6, -22, -1), crack(c, -2, -14, 1);
+    if (k < 0.66) crack(c, -9, -31, 1);
+    if (k < 0.33) crack(c, 6, -29, -1), crack(c, -2, -21, 1);
   }
   if (g.kind === "re") {
     c.beginPath();
