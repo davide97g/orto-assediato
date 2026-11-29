@@ -996,6 +996,12 @@ function draw() {
   if (screen === "levels") drawLevels();
   if (screen === "paused") drawPause();
   if (screen === "won" || screen === "lost") drawEnd();
+  if (isTouch && window.innerHeight > window.innerWidth * 1.1 && screen !== "title") {
+    rr(ctx, L.W / 2 - 230, L.H - 70, 460, 44, 22);
+    ctx.fillStyle = "rgba(30,20,10,.8)";
+    ctx.fill();
+    text("Gira il telefono in orizzontale", L.W / 2, L.H - 47, 24, "#ffe45c");
+  }
   if (location.hostname === "localhost" && new URLSearchParams(location.search).has("fps")) text(`${Math.round(fps)} fps`, 8, L.H - 12, 14, "#fff", "left", 3);
 }
 
@@ -1500,7 +1506,7 @@ function button(r: Rect, label: string, on: () => void, primary = false, size = 
   text(label, r.x + r.w / 2, r.y + r.h / 2 + 1 - (hov ? 2 : 0), size, primary ? "#fff" : "#4a2e1a", "center", primary ? 5 : 0);
 }
 
-function logo(cx: number, cy: number, s: number) {
+function logo(cx: number, cy: number, s: number, carrot = true) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(s, s);
@@ -1524,7 +1530,7 @@ function logo(cx: number, cy: number, s: number) {
   word("ASSEDIATO", 40, 64, "#8fd16a", 2.5);
   ctx.restore();
   // una carota e uno gnomo ai lati del titolo
-  drawVeg(ctx, "carota", cx - 230 * s, cy - 30 * s, clock);
+  if (carrot) drawVeg(ctx, "carota", cx - 230 * s, cy - 30 * s, clock);
 }
 
 function drawTitle() {
@@ -1754,11 +1760,11 @@ function drawCover() {
   drawGnome(c, pose("gnomone", 1.1), 560, 420, t);
   drawGnome(c, pose("base", 2.2), 430, 434, t);
   drawShot("dart", 150, 320, 0);
-  drawShot("dart", 260, 320, 0);
-  drawShot("cabbage", 300, 380, 0.5);
+  drawShot("dart", 185, 320, 0);
+  drawShot("cabbage", 330, 270, 0.5);
   drawDrop(c, 520, 290, 16, 0);
   drawDrop(c, 120, 250, 13, 1);
-  logo(315, 120, 1);
+  logo(315, 120, 1, false);
   text("Videogiochi della mia infanzia", 315, 210, 20, "#fff6dc", "center", 6);
 }
 

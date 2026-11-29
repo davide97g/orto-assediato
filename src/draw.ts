@@ -661,7 +661,7 @@ export function drawGnome(c: Ctx, g: GnomePose, x: number, y: number, time: numb
   if (g.slow > 0) {
     // brina
     c.save();
-    c.globalAlpha = Math.min(1, g.slow) * 0.55;
+    c.globalAlpha = Math.min(1, g.slow) * 0.28;
     ell(c, x, fy - 28 * big, 18 * big, 30 * big);
     c.fillStyle = "#9fe2ff";
     c.fill();
