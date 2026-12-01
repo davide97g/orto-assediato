@@ -19,7 +19,7 @@ caselle, gli gnomi entrano da destra, l'acqua è la risorsa, a fine fila c'è un
 ## Codice
 
 - `src/sim.ts` simulazione pura senza DOM, `src/data.ts` numeri di ortaggi, gnomi e livelli.
-- `src/draw.ts` disegni vettoriali su canvas (tutto nel codice), `src/main.ts` layout, input, schermate, effetti.
+- `src/art.ts` + `src/draw.ts`: sprite dipinti (Codex image_gen, stile `concept/01-cartoon.png`) con animazione nel codice; se un'immagine manca resta il disegno vettoriale di `draw.ts`. Fogli in `art/raw` (`art/raw/gen.sh`), ritagli in `art/game` con `tools/art.sh` (uv, chroma key magenta/verde), copiati in `dist/art` dal build, `src/main.ts` layout, input, schermate, effetti.
 - `src/audio.ts` musica (melodia originale, tonalità e passo per livello) ed effetti con Web Audio.
 - Layout: spazio logico 960x640, o 960x480 con le bustine in colonna quando lo schermo è largo (telefoni in orizzontale).
 - `tools/balance.ts`: tre bot (bravo, medio, pigro) giocano ogni livello con la simulazione vera e stampano le percentuali di vittoria.

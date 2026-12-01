@@ -1,5 +1,6 @@
 import { initAudio, isMuted, pauseMusic, setDrums, sfx, startMusic, stopMusic, toggleMute } from "./audio";
 import { COLS, GNOME, LAWN_H, LAWN_W, LEVELS, ROWS, TH, TW, VEG, seedsFor, type GnomeId, type Theme, type VegId } from "./data";
+import { art, artLoaded, spr } from "./art";
 import { OUT, VEG_COLOR, drawCan, drawDrop, drawGnome, drawHoe, drawSprinkler, drawVeg, ell, fs, rr, shadow, type Ctx, type GnomePose } from "./draw";
 import { board, player, setNick, submit, type Board } from "./scores";
 import { Sim, colX, rowY, type Gnome } from "./sim";
@@ -40,6 +41,7 @@ const L = {
   title: { x: 0, y: 0 },
 };
 let bgDirty = true;
+artLoaded.then(() => (bgDirty = true));
 
 function layout() {
   const dpr = Math.min(3, window.devicePixelRatio || 1);
@@ -763,30 +765,39 @@ function drawBackground(c: Ctx, th: Theme) {
     ])
       ell(c, cx + dx, cy + dy, r, r * 0.8), c.fill();
   }
-  // siepe in fondo
-  c.fillStyle = "#3f8a3a";
-  c.fillRect(-big, ly - 40, big * 3, 40);
-  for (let x = -400; x < L.W + 400; x += 34) {
-    ell(c, x, ly - 40, 24, 20);
-    c.fillStyle = (x / 34) % 2 ? "#4c9c42" : "#3f8a3a";
-    c.fill();
+  const fond = art("fondale");
+  if (!fond) {
+    // siepe in fondo
+    c.fillStyle = "#3f8a3a";
+    c.fillRect(-big, ly - 40, big * 3, 40);
+    for (let x = -400; x < L.W + 400; x += 34) {
+      ell(c, x, ly - 40, 24, 20);
+      c.fillStyle = (x / 34) % 2 ? "#4c9c42" : "#3f8a3a";
+      c.fill();
+    }
+    // steccato
+    for (let x = -400; x < L.W + 400; x += 26) {
+      c.beginPath();
+      c.moveTo(x, ly - 8);
+      c.lineTo(x, ly - 44);
+      c.lineTo(x + 8, ly - 52);
+      c.lineTo(x + 16, ly - 44);
+      c.lineTo(x + 16, ly - 8);
+      c.closePath();
+      fs(c, "#f3ead6", 2);
+    }
+    rr(c, -400, ly - 38, L.W + 800, 7, 2);
+    fs(c, "#e2d6bc", 2);
   }
-  // steccato
-  for (let x = -400; x < L.W + 400; x += 26) {
-    c.beginPath();
-    c.moveTo(x, ly - 8);
-    c.lineTo(x, ly - 44);
-    c.lineTo(x + 8, ly - 52);
-    c.lineTo(x + 16, ly - 44);
-    c.lineTo(x + 16, ly - 8);
-    c.closePath();
-    fs(c, "#f3ead6", 2);
-  }
-  rr(c, -400, ly - 38, L.W + 800, 7, 2);
-  fs(c, "#e2d6bc", 2);
   // prato tutto intorno
   c.fillStyle = "#79bf4f";
   c.fillRect(-big, ly - 12, big * 3, big);
+  if (fond) {
+    // fondale dipinto (siepe, steccato, girasoli, casetta) ripetuto in orizzontale, base d'erba sotto il prato
+    const fh = 210;
+    const fw = (fh * fond.naturalWidth) / fond.naturalHeight;
+    for (let x = lx - 120 - fw; x < L.W + 400; x += fw - 2) spr(c, "fondale", x, ly + 12, fh, 0, 1);
+  }
   // sentiero di ghiaia a destra
   const ex = lx + LAWN_W + 8;
   c.fillStyle = "#cdbb98";
@@ -1077,6 +1088,16 @@ function drawCorpse(c: Corpse) {
 }
 
 function drawShot(kind: string, x: number, y: number, spin: number) {
+  if (kind === "dart" && spr(ctx, "dardo", x, y, 15, 0.5, 0.5)) return;
+  if (kind === "ice" && spr(ctx, "ghiaccio", x, y, 16, 0.5, 0.5)) return;
+  if (kind !== "dart" && kind !== "ice" && art("palla")) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(spin);
+    spr(ctx, "palla", 0, 0, 22, 0.5, 0.5);
+    ctx.restore();
+    return;
+  }
   if (kind === "dart") {
     ctx.save();
     ctx.translate(x, y);
@@ -1744,6 +1765,8 @@ function drawCover() {
   }
   c.fillStyle = "#79bf4f";
   c.fillRect(-500, 280, 2000, 1000);
+  const fond = art("fondale");
+  if (fond) for (let i = 0; i < 2; i++) spr(c, "fondale", -60 + i * ((200 * fond.naturalWidth) / fond.naturalHeight - 2), 300, 200, 0, 1);
   for (let r = 0; r < 2; r++) {
     rr(c, -20, 300 + r * 100, 680, 86, 14);
     fs(c, "#8a5a36", 3);

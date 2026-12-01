@@ -1,5 +1,6 @@
 // Disegni nel codice: ortaggi, gnomi zombie, gocce, irrigatori, bustine. Tutto vettoriale su canvas, contorno scuro.
 import type { GnomeId, VegId } from "./data";
+import { art, spr, type ArtName } from "./art";
 
 export type Ctx = CanvasRenderingContext2D;
 export const OUT = "#2a1a12";
@@ -105,6 +106,11 @@ export function drawVeg(c: Ctx, kind: VegId, x: number, y: number, time: number,
   c.save();
   c.translate(x + wob, 0);
   x = 0;
+  if (art(kind)) {
+    vegSprite(c, kind, gy, time, p, sway);
+    c.restore();
+    return;
+  }
   switch (kind) {
     case "carota": {
       shadow(c, x, gy + 2, 22);
@@ -478,6 +484,7 @@ const HAT: Record<GnomeId, string> = {
 
 // x, y = centro fila; i piedi sono a y + 30. Guarda a sinistra.
 export function drawGnome(c: Ctx, g: GnomePose, x: number, y: number, time: number) {
+  if (art("g-base")) return gnomeSprite(c, g, x, y);
   const big = g.kind === "gnomone" ? 1.4 : g.kind === "re" ? 1.8 : 1;
   const walk = g.state === "walk" || g.state === "cross";
   const ph = g.phase * (g.kind === "carriola" && g.armor > 0 ? 1.6 : 1) * 2.6;
@@ -786,6 +793,7 @@ function scepter(c: Ctx, x: number, fy: number, s: number, g: GnomePose) {
 
 // ---------- oggetti ----------
 export function drawDrop(c: Ctx, x: number, y: number, r: number, time: number, alpha = 1) {
+  if (drawDropArt(c, x, y, r, time, alpha)) return;
   c.save();
   c.globalAlpha = alpha;
   const b = Math.sin(time * 5) * 0.06;
@@ -830,6 +838,7 @@ export function drawSprinkler(c: Ctx, x: number, y: number, state: string, time:
 }
 
 export function drawHoe(c: Ctx, x: number, y: number, s: number) {
+  if (spr(c, "zappa", x, y, 52 * s, 0.5, 0.5)) return;
   c.save();
   c.translate(x, y);
   c.scale(s, s);
@@ -855,6 +864,7 @@ export function drawHoe(c: Ctx, x: number, y: number, s: number) {
 
 // annaffiatoio per il contatore dell'acqua
 export function drawCan(c: Ctx, x: number, y: number, s: number) {
+  if (spr(c, "annaffiatoio", x + 6 * s, y, 40 * s, 0.5, 0.5)) return;
   c.save();
   c.translate(x, y);
   c.scale(s, s);
@@ -889,3 +899,106 @@ export const VEG_COLOR: Record<VegId, string> = {
   cipolla: "#a64ca6",
   cetriolo: "#3f9b4b",
 };
+
+// ---------- sprite dipinti (v04) ----------
+const VEG_H: Record<VegId, number> = { carota: 80, ravanello: 72, zucca: 70, peperoncino: 76, cavolo: 58, cipolla: 78, cetriolo: 78 };
+
+function vegSprite(c: Ctx, kind: VegId, gy: number, time: number, p: VegPose, sway: number) {
+  shadow(c, 0, gy + 4, kind === "zucca" || kind === "cavolo" ? 32 : 24);
+  let sq = 1 + p.kick * 0.12;
+  let shake = 0;
+  let glow = 0;
+  if (kind === "ravanello") {
+    sq = 1 + p.kick * 0.18;
+    glow = p.t < 1.6 ? (1.6 - p.t) / 1.6 : 0;
+  }
+  if (kind === "peperoncino") {
+    const armK = Math.max(0, 1 - p.t / 0.9);
+    sq = 1 + armK * 0.35;
+    shake = armK * Math.sin(time * 60) * 2.5;
+    glow = armK;
+  }
+  c.save();
+  c.translate(shake, gy + 8);
+  if (glow > 0) {
+    ell(c, 0, -34, 34 + glow * 10, 34 + glow * 10);
+    c.fillStyle = kind === "peperoncino" ? `rgba(255,90,30,${0.45 * glow})` : `rgba(140,220,255,${0.5 * glow})`;
+    c.fill();
+  }
+  c.scale(1 / Math.sqrt(sq), sq);
+  c.rotate(sway * 0.035);
+  const name: ArtName = kind === "zucca" && p.hp < 0.5 ? "zucca-rotta" : kind;
+  // sprite col mucchietto di terra: la base è 8 px sotto la terra
+  spr(c, name, 0, 0, VEG_H[kind], kind === "cavolo" ? 0.42 : 0.5);
+  c.restore();
+}
+
+const GNOME_SPR: Record<GnomeId, { h: number; ax: number }> = {
+  base: { h: 86, ax: 0.55 },
+  vaso: { h: 86, ax: 0.55 },
+  carriola: { h: 88, ax: 0.62 },
+  molla: { h: 112, ax: 0.55 },
+  gnomone: { h: 120, ax: 0.58 },
+  re: { h: 150, ax: 0.52 },
+};
+
+function gnomeSprite(c: Ctx, g: GnomePose, x: number, y: number) {
+  const walk = g.state === "walk" || g.state === "cross";
+  const fast = g.kind === "carriola" && g.armor > 0;
+  const ph = g.phase * (fast ? 1.6 : 1) * 2.6;
+  const big = g.kind === "gnomone" ? 1.4 : g.kind === "re" ? 1.8 : 1;
+  const fy = y + 30;
+  let name: ArtName = "g-base";
+  let h = GNOME_SPR[g.kind].h;
+  let ax = GNOME_SPR[g.kind].ax;
+  if (g.kind === "vaso") name = g.armor > 0 ? "g-vaso" : "g-blu";
+  else if (g.kind === "carriola") name = g.armor > 0 ? "g-carriola" : "g-gialla";
+  else if (g.kind === "molla") name = !g.jumped ? "g-molla" : "g-verde";
+  else if (g.kind === "gnomone") name = "g-gnomone";
+  else if (g.kind === "re") name = "g-re";
+  if (name === "g-blu" || name === "g-gialla" || name === "g-verde") {
+    h = 86;
+    ax = 0.55;
+  }
+  const springs = g.kind === "molla" && !g.jumped;
+  let lift = 0;
+  if (springs) lift = Math.abs(Math.sin(ph * 1.2)) * 14;
+  if (g.state === "jump") lift = 28;
+  const bob = walk && !springs ? Math.abs(Math.sin(ph)) * 3 : 0;
+  const eat = g.state === "eat" ? Math.sin(g.st * 12) : 0;
+  let rot = walk && !springs ? Math.sin(ph) * 0.05 : 0;
+  if (g.state === "eat") rot = -0.1 - eat * 0.06;
+  let sx = 1;
+  let sy = 1;
+  if (g.state === "smash") {
+    const up = Math.min(1, g.st / 0.8);
+    const slam = g.st > 0.8 ? Math.min(1, (g.st - 0.8) / 0.15) : 0;
+    rot = up * 0.18 - slam * 0.38;
+    sy = 1 + up * 0.06 - slam * 0.1;
+    sx = 1 / sy;
+  }
+  if (g.state === "cross") rot += 0.06;
+  shadow(c, x, fy + 1, 20 * big * (1 - lift / 80));
+  c.save();
+  c.translate(x, fy - bob - lift);
+  c.rotate(rot);
+  c.scale(sx, sy);
+  const tint = g.slow > 0 ? "rgba(140,215,255,.42)" : undefined;
+  spr(c, name, 0, 4, h, ax, 1, false, tint);
+  c.restore();
+}
+
+export function drawDropArt(c: Ctx, x: number, y: number, r: number, time: number, alpha = 1): boolean {
+  if (!art("goccia")) return false;
+  c.save();
+  c.globalAlpha = alpha;
+  const b = Math.sin(time * 5) * 0.06;
+  c.translate(x, y);
+  c.scale(1 + b, 1 - b);
+  ell(c, 0, 0, r * 1.6, r * 1.6);
+  c.fillStyle = "rgba(140,220,255,.28)";
+  c.fill();
+  spr(c, "goccia", 0, r * 0.15, r * 2.6, 0.5, 0.5);
+  c.restore();
+  return true;
+}
