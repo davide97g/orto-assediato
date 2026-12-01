@@ -1,6 +1,6 @@
 # Orto Assediato su itch.io
 
-Pagina: https://davide97g.itch.io/orto-assediato · build con `../tools/itch-push.sh orto-assediato` · copertina e screenshot con `itch/shots.sh`.
+Pagina: https://davide97g.itch.io/orto-assediato (edit id 5496541, pubblica dal 2026-12-02) · build con `../tools/itch-push.sh orto-assediato` · copertina e screenshot con `itch/shots.sh`.
 Ricetta della pagina: `../tools/itch-page-recipe.md` (Genre `Strategy`, embed 960x720, Mobile friendly, Fullscreen button).
 
 ## Tema
