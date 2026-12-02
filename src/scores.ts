@@ -1,7 +1,7 @@
 // Classifica online: niente login, solo un nick (anche nessuno).
 // L'id segreto vive in localStorage ("vg-player", condiviso da tutti i giochi della sfida):
 // ai giochi dopo il nick è già pronto, e rinominarsi si porta dietro tutti i punteggi.
-// La classifica pubblica è anonima: tag di 4 caratteri, e "TU" per chi gioca.
+// Il nick compare in classifica; chi non l'ha messo è "Ortolano #TAG". Mai l'id.
 const GAME = "orto-assediato";
 const API =
   location.hostname === "videogiochi.davideghiotto.it"
@@ -13,8 +13,20 @@ const KEY = "vg-player";
 const PENDING = `vg-pending-${GAME}`;
 
 export type Player = { id: string; nick: string | null };
-export type Row = { rank: number; tag: string; score: number; floor: number; me?: boolean };
-export type Board = { rows: Row[]; total: number; me: { tag: string; score: number; rank: number | null } | null };
+export type Row = { rank: number; tag: string; name: string | null; score: number; floor: number; combo: number; at: string; me?: boolean };
+export type Board = {
+  game: string;
+  total: number;
+  rows: Row[];
+  me: { tag: string; name: string | null; score: number; rank: number | null } | null;
+  next: { tag: string; name: string | null; score: number; rank: number } | null; // chi sta subito sopra di te
+};
+
+export const ANON = "Ortolano";
+// Nome mostrato in classifica: il nick, altrimenti "Ortolano #TAG".
+export function shownName(r: { tag: string; name: string | null }): string {
+  return r.name?.trim() || `${ANON} #${r.tag}`;
+}
 
 function uuid(): string {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -50,13 +62,13 @@ export function cleanNick(s: string): string {
   return s.replace(/\s+/g, " ").trim().slice(0, 16);
 }
 
-export function setNick(nick: string) {
+export function setNick(nick: string): Promise<unknown> {
   const p = player();
   const n = cleanNick(nick) || null;
-  if (n === p.nick) return;
+  if (n === p.nick) return Promise.resolve();
   p.nick = n;
   save();
-  fetch(`${API}/players/${p.id}`, {
+  return fetch(`${API}/players/${p.id}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ nick: n }),
@@ -97,11 +109,12 @@ export async function submit(score: number, floor: number, combo: number): Promi
   }
 }
 
-export async function board(limit = 5): Promise<Board | null> {
+export async function board(limit = 10): Promise<Board | null> {
   try {
     const r = await fetch(`${API}/leaderboard/${GAME}?limit=${limit}&player=${player().id}`);
     if (!r.ok) return null;
     const b = (await r.json()) as Board;
+    b.next ??= null;
     for (const row of b.rows) row.me = !!b.me && row.tag === b.me.tag;
     return b;
   } catch {

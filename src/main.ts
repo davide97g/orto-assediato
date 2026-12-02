@@ -2,7 +2,7 @@ import { initAudio, isMuted, pauseMusic, setDrums, sfx, startMusic, stopMusic, t
 import { COLS, GNOME, LAWN_H, LAWN_W, LEVELS, ROWS, TH, TW, VEG, seedsFor, type GnomeId, type Theme, type VegId } from "./data";
 import { art, artLoaded, spr } from "./art";
 import { OUT, VEG_COLOR, drawCan, drawDrop, drawGnome, drawHoe, drawSprinkler, drawVeg, ell, fs, rr, shadow, type Ctx, type GnomePose } from "./draw";
-import { board, player, setNick, submit, type Board } from "./scores";
+import { board, player, setNick, shownName, submit, type Board } from "./scores";
 import { Sim, colX, rowY, type Gnome } from "./sim";
 
 // Orto Assediato: tower defense a corsie. Ortaggi contro gnomi da giardino zombie, 5 file x 9 caselle.
@@ -117,7 +117,7 @@ const nickInput = nickForm.querySelector("input")!;
 nickInput.value = player().nick || "";
 nickForm.addEventListener("submit", (e) => {
   e.preventDefault();
-  setNick(nickInput.value);
+  void setNick(nickInput.value).then(() => refreshBoard(false));
   nickInput.blur();
   initAudio();
   sfx.click();
@@ -146,7 +146,7 @@ function refreshBoard(sendScore: boolean, kills = 0) {
   const doneN = save.done.filter(Boolean).length;
   const run = sendScore && total > 0 ? submit(total, doneN, kills) : Promise.resolve(null);
   run
-    .then(() => board(5))
+    .then(() => board(12))
     .then((b) => {
       lb = b;
       lbState = b ? "ok" : "off";
@@ -357,6 +357,7 @@ function newDemo() {
 function toTitle() {
   screen = "title";
   newDemo();
+  if (lbState === "idle" || lbState === "off") refreshBoard(false);
   showForm(true);
   stopMusic();
 }
@@ -1570,6 +1571,11 @@ function drawTitle() {
   text("Videogiochi della mia infanzia", L.W / 2, cy + (L.wide ? 98 : 112), 22, "#fff6dc", "center", 6);
   const hy = L.wide ? 440 : 590;
   text(isTouch ? "Telefono in orizzontale, tocca per giocare" : "Mouse o dito: scegli una bustina e piantala. M audio, P pausa", L.W / 2, hy, 18, "#fff6dc", "center", 5, FONT);
+  // classifica in piccolo a sinistra del nick (il modulo sta al centro)
+  const m = L.wide ? { x: 22, y: 222, w: 232, h: 184 } : { x: 22, y: 316, w: 232, h: 210 };
+  panel(m, "#f6e7c4", 14);
+  text("Classifica", m.x + m.w / 2, m.y + 22, 20, "#4a2e1a");
+  drawBoard(m.x + 12, m.y + 42, m.w - 24, L.wide ? 5 : 6, 26, 15, false);
 }
 
 function drawLevels() {
@@ -1651,32 +1657,197 @@ function drawLevels() {
   text("Punteggio orto", pr.x + pr.w / 2, pr.y + 26, 22, "#4a2e1a");
   text(String(totalScore()), pr.x + pr.w / 2, pr.y + 60, 40, "#f28a1e", "center", 6);
   text("Classifica", pr.x + pr.w / 2, pr.y + 104, 20, "#4a2e1a");
-  drawBoard(pr.x + pr.w / 2, pr.y + 130, pr.w - 24, L.wide ? 5 : 6);
+  drawBoard(pr.x + 14, pr.y + 122, pr.w - 28, L.wide ? 6 : 7, L.wide ? 26 : 28, 16, true);
   const by = gy + gh * 2 + gap + (L.wide ? 14 : 24);
   button({ x: gx, y: by, w: 150, h: 48 }, "‹ Titolo", toTitle, false, 22);
   text(isMuted() ? "Audio spento (M)" : "Audio acceso (M)", L.W - 30, by + 24, 16, "#fff6dc", "right", 4, FONT);
 }
 
-function drawBoard(cx: number, y: number, w: number, max: number) {
-  if (lbState === "loading" || lbState === "idle") return void text("...", cx, y + 10, 18, "#7a5a3a");
-  if (lbState === "off" || !lb) return void text("Classifica offline", cx, y + 10, 16, "#7a5a3a");
-  if (!lb.rows.length) return void text("Sei il primo!", cx, y + 10, 18, "#7a5a3a");
-  const rows = lb.rows.slice(0, max);
+// ---------- classifica ----------
+// Nomi: il nick se c'è, altrimenti "Ortolano #TAG". La tua riga ha la pillola TU.
+type Entry = { rank: number; name: string; anon: boolean; score: number; me: boolean } | null; // null = "···"
+const MEDAL = ["#f2c230", "#c9ccd6", "#c98a4b"];
+const INK = "#4a2e1a";
+const MUTED = "#8a6a4a";
+
+function fit(str: string, maxW: number, size: number, font = FONT): string {
+  ctx.font = `${size}px ${font}`;
+  if (ctx.measureText(str).width <= maxW) return str;
+  let t = str;
+  while (t.length > 1 && ctx.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
+  return `${t.trimEnd()}…`;
+}
+function fitSize(str: string, maxW: number, size: number, font = FONT): number {
+  ctx.font = `${size}px ${font}`;
+  const w = ctx.measureText(str).width;
+  return w > maxW ? Math.floor((size * maxW) / w) : size;
+}
+function pillW(size: number) {
+  ctx.font = `${size}px ${FONT}`;
+  return ctx.measureText("TU").width + size;
+}
+function pill(x: number, y: number, size: number) {
+  const w = pillW(size);
+  rr(ctx, x, y - size * 0.72, w, size * 1.44, size * 0.72);
+  fs(ctx, "#f28a1e", 2);
+  text("TU", x + w / 2, y + 1, size, "#fff", "center", 3);
+}
+// nome (troncato) + pillola TU; align "left" parte da x, "center" centra il tutto su x
+function nameTag(e: NonNullable<Entry>, x: number, y: number, maxW: number, size: number, align: "left" | "center") {
+  const pw = e.me ? pillW(size * 0.75) + 5 : 0;
+  const n = fit(e.name, maxW - pw, size);
+  ctx.font = `${size}px ${FONT}`;
+  const tw = ctx.measureText(n).width;
+  const x0 = align === "center" ? x - (tw + pw) / 2 : x;
+  text(n, x0, y, size, e.me ? "#c0571a" : e.anon ? MUTED : INK, "left");
+  if (e.me) pill(x0 + tw + 5, y, size * 0.75);
+}
+
+const entry = (r: { rank: number | null; tag: string; name: string | null; score: number }, me: boolean): NonNullable<Entry> => ({
+  rank: r.rank ?? 0,
+  name: shownName(r),
+  anon: !r.name?.trim(),
+  score: r.score,
+  me,
+});
+// righe da `from` (indice) in poi, al massimo `cap`; se sei più giù: "···" e la tua riga
+function entries(from: number, cap: number): Entry[] {
+  const b = lb!;
+  const rest = b.rows.slice(from);
+  const shown = rest.slice(0, cap);
+  const me = b.me;
+  if (!me?.rank || b.rows.slice(0, from).some((r) => r.me) || shown.some((r) => r.me)) return shown.map((r) => entry(r, !!r.me));
+  const n = Math.max(0, cap - 2);
+  const head = rest.slice(0, n).map((r) => entry(r, !!r.me));
+  const last = head.at(-1)?.rank ?? b.rows[from - 1]?.rank ?? 0;
+  return me.rank === last + 1 ? [...head, entry(me, true)] : [...head, null, entry(me, true)];
+}
+function nextLine(): string | null {
+  const b = lb;
+  if (!b?.me?.rank) return b && b.total ? "Finisci un orto per entrare in classifica" : null;
+  if (b.me.rank === 1) return "Sei in testa!";
+  if (!b.next) return null;
+  const n = b.next.score - b.me.score + 1;
+  return `+${n} ${n === 1 ? "punto" : "punti"} e superi "${shownName(b.next)}" (${b.next.rank}°)`;
+}
+// stato della classifica: true se ci sono righe da disegnare
+function boardReady(cx: number, y: number): boolean {
+  const msg = lbState === "loading" || lbState === "idle" ? "..." : lbState === "off" || !lb ? "Classifica offline" : !lb.rows.length ? "Sei il primo!" : "";
+  if (msg) text(msg, cx, y, 17, MUTED);
+  return !msg;
+}
+
+function drawRows(x: number, y: number, w: number, list: Entry[], rh: number, size: number, medals: boolean): number {
   let yy = y;
-  const row = (rank: number | string, tag: string, score: number, me: boolean) => {
-    if (me) {
-      rr(ctx, cx - w / 2, yy - 12, w, 24, 8);
-      ctx.fillStyle = "rgba(242,138,30,.25)";
-      ctx.fill();
+  list.forEach((e, i) => {
+    if (!e) {
+      text("···", x + w / 2, yy + rh * 0.3, size, MUTED);
+      yy += rh * 0.6;
+      return;
     }
-    text(`${rank}.`, cx - w / 2 + 8, yy, 17, "#4a2e1a", "left");
-    text(tag, cx - w / 2 + 40, yy, 17, me ? "#c0571a" : "#4a2e1a", "left");
-    text(String(score), cx + w / 2 - 8, yy, 17, "#4a2e1a", "right");
-    yy += 26;
-  };
-  for (const r of rows) row(r.rank, r.me ? "TU" : `#${r.tag}`, r.score, !!r.me);
-  if (lb.me?.rank && lb.me.rank > rows.length) row(lb.me.rank, "TU", lb.me.score, true);
-  text(`${lb.total} giocatori`, cx, yy + 2, 14, "#7a5a3a", "center", 0, BODY);
+    const cy = yy + rh / 2;
+    if (e.me) {
+      rr(ctx, x - 4, yy + 1, w + 8, rh - 2, 8);
+      fs(ctx, "#ffe2b0", 2);
+    } else if (i > 0 && list[i - 1] && !list[i - 1]!.me) {
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = "rgba(74,46,26,.2)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, yy);
+      ctx.lineTo(x + w, yy);
+      ctx.stroke();
+      ctx.restore();
+    }
+    const rw = size * 2;
+    if (medals && e.rank >= 1 && e.rank <= 3) {
+      ell(ctx, x + rw / 2, cy, size * 0.68, size * 0.68);
+      fs(ctx, MEDAL[e.rank - 1], 2);
+      text(String(e.rank), x + rw / 2, cy + 1, size * 0.8, "#fff", "center", 3);
+    } else text(String(e.rank), x + rw / 2, cy + 1, size * (e.rank > 99 ? 0.75 : 0.95), e.me ? INK : MUTED, "center");
+    ctx.font = `${size + 1}px ${FONT}`;
+    const sw = ctx.measureText(String(e.score)).width;
+    nameTag(e, x + rw + 4, cy + 1, w - rw - sw - 14, size, "left");
+    text(String(e.score), x + w - 4, cy + 1, size + 1, INK, "right");
+    yy += rh;
+  });
+  return yy;
+}
+
+// lista compatta con le medaglie (titolo e scelta livelli)
+function drawBoard(x: number, y: number, w: number, cap: number, rh: number, size: number, count: boolean) {
+  if (!boardReady(x + w / 2, y + 12)) return;
+  const yy = drawRows(x, y, w, entries(0, cap), rh, size, true);
+  if (count) text(`${lb!.total} ${lb!.total === 1 ? "giocatore" : "giocatori"}`, x + w / 2, yy + 12, 14, MUTED, "center", 0, BODY);
+}
+
+function crown(x: number, y: number, s: number) {
+  ctx.beginPath();
+  ctx.moveTo(x - 13 * s, y + 7 * s);
+  ctx.lineTo(x - 14 * s, y - 6 * s);
+  ctx.lineTo(x - 6 * s, y);
+  ctx.lineTo(x, y - 10 * s);
+  ctx.lineTo(x + 6 * s, y);
+  ctx.lineTo(x + 14 * s, y - 6 * s);
+  ctx.lineTo(x + 13 * s, y + 7 * s);
+  ctx.closePath();
+  fs(ctx, MEDAL[0], 2.5);
+  for (const dx of [-14, 0, 14]) {
+    ell(ctx, x + dx * s, y + (dx ? -7 : -11) * s, 2.6 * s, 2.6 * s);
+    fs(ctx, "#ff7a5c", 1.5);
+  }
+}
+
+// podio dei primi 3 su un'aiuola: 2° a sinistra, 1° al centro con la corona, 3° a destra
+function drawPodium(cx: number, base: number, w: number, k: number) {
+  const top = lb!.rows.slice(0, 3);
+  const cw = w / 3;
+  const slot = [
+    { i: 1, x: cx - cw, h: 54 },
+    { i: 0, x: cx, h: 78 },
+    { i: 2, x: cx + cw, h: 40 },
+  ];
+  // aiuola sotto i gradini
+  rr(ctx, cx - w / 2 - 6, base - 2, w + 12, 14 * k, 6);
+  fs(ctx, "#8a5a36", 3);
+  for (const s of slot) {
+    const r = top[s.i];
+    if (!r) continue;
+    const e = entry(r, !!r.me);
+    const bw = cw - 10;
+    const h = s.h * k;
+    const bx = s.x - bw / 2;
+    ctx.beginPath();
+    ctx.roundRect(bx, base - h, bw, h + 4, [10, 10, 2, 2]);
+    fs(ctx, MEDAL[s.i], 3);
+    // ciuffo d'erba sul gradino
+    rr(ctx, bx - 2, base - h - 3, bw + 4, 9 * k, 5);
+    fs(ctx, "#8fd16a", 2.5);
+    text(String(s.i + 1), s.x, base - h / 2 + 4, 28 * k, "#fff", "center", 5);
+    const size = Math.max(14, 17 * k);
+    text(String(r.score), s.x, base - h - 16 * k, size + 2, INK);
+    nameTag(e, s.x, base - h - 16 * k - size - 4, cw - 6, size, "center");
+    if (s.i === 0) crown(s.x, base - h - 16 * k - size * 2 - 14, k);
+  }
+}
+
+// classifica grande di fine partita: podio, lista dal 4° e quanto manca per salire
+function drawBigBoard(b: Rect) {
+  const cx = b.x + b.w / 2;
+  text("Classifica", b.x + 20, b.y + 28, 26, INK, "left");
+  if (lb && lbState === "ok") text(`${lb.total} ${lb.total === 1 ? "giocatore" : "giocatori"}`, b.x + b.w - 20, b.y + 29, 15, MUTED, "right", 0, BODY);
+  if (!boardReady(cx, b.y + b.h / 2)) return;
+  const k = L.wide ? 0.85 : 1;
+  const base = b.y + 52 + 128 * k;
+  drawPodium(cx, base, b.w - 60, k);
+  const nl = nextLine();
+  const bottom = b.y + b.h - (nl ? 36 : 12);
+  const ly = base + 14 * k + 10;
+  const rh = L.wide ? 25 : 29;
+  const cap = Math.max(3, Math.floor((bottom - ly) / rh));
+  if (lb!.rows.length > 3 || (lb!.me?.rank ?? 0) > 3) drawRows(b.x + 22, ly, b.w - 44, entries(3, cap), rh, 17, false);
+  if (nl) text(fit(nl, b.w - 30, 17), cx, b.y + b.h - 20, 17, "#3f8a3a");
 }
 
 function drawPause() {
@@ -1697,51 +1868,67 @@ function drawEnd() {
   ctx.fillRect(-2000, -2000, 6000, 6000);
   const won = screen === "won";
   const final = won && sim.li === LEVELS.length - 1;
-  const pw = 600;
-  const ph = L.wide ? 440 : 520;
+  const pw = 900;
+  const ph = L.wide ? 456 : 580;
   const r = { x: L.W / 2 - pw / 2, y: (L.H - ph) / 2 + (1 - k) * 40, w: pw, h: ph };
   ctx.globalAlpha = k;
   woodBoard(r);
-  rr(ctx, r.x + 16, r.y + 16, r.w - 32, r.h - 32, 10);
-  fs(ctx, "#f6e7c4", 3);
-  let y = r.y + 54;
-  const title = final ? "Hai salvato l'orto!" : won ? "Orto salvo!" : "Gli gnomi sono in casa!";
-  text(title, L.W / 2, y, final ? 44 : 48, won ? "#8fd16a" : "#ff7a5c", "center", 9);
-  y += 46;
-  if (final) {
-    text("Il Re degli Gnomi è tornato sotto terra.", L.W / 2, y, 20, "#4a2e1a");
-    y += 30;
-  } else if (!won) {
-    text(`Ondata ${Math.max(1, sim.wave)} di ${sim.lv.waves} · ${runKills} gnomi fermati`, L.W / 2, y, 20, "#4a2e1a");
-    y += 30;
+  // a sinistra la partita, a destra la classifica
+  const a = { x: r.x + 16, y: r.y + 16, w: 420, h: r.h - 32 };
+  const b = { x: a.x + a.w + 12, y: a.y, w: r.w - 32 - a.w - 12, h: a.h };
+  for (const p of [a, b]) {
+    rr(ctx, p.x, p.y, p.w, p.h, 10);
+    fs(ctx, "#f6e7c4", 3);
   }
-  text(`${lastScore} punti${newBest ? " · record!" : ""}`, L.W / 2, y, 26, "#c0571a");
-  y += 20;
+  const cx = a.x + a.w / 2;
+  let y = a.y + (L.wide ? 38 : 50);
+  const title = final ? "Hai salvato l'orto!" : won ? "Orto salvo!" : "Gli gnomi sono in casa!";
+  text(title, cx, y, fitSize(title, a.w - 40, 44), won ? "#8fd16a" : "#ff7a5c", "center", 9);
+  y += 40;
+  if (final) text("Il Re degli Gnomi è tornato sotto terra.", cx, y, fitSize("Il Re degli Gnomi è tornato sotto terra.", a.w - 30, 19), INK);
+  else if (!won) text(`Ondata ${Math.max(1, sim.wave)} di ${sim.lv.waves} · ${runKills} gnomi fermati`, cx, y, 19, INK);
+  else text(`${sim.lv.name} · livello ${sim.li + 1}`, cx, y, 19, INK);
+  y += L.wide ? 44 : 56;
+  // punteggio della partita e record del livello
+  text(String(lastScore), a.x + 30, y, 56, "#f28a1e", "left", 7);
+  ctx.font = `56px ${FONT}`;
+  text("punti", a.x + 38 + ctx.measureText(String(lastScore)).width, y + 12, 20, INK, "left");
+  text(newBest ? "NUOVO RECORD!" : "RECORD", a.x + a.w - 30, y - 14, 15, newBest ? "#3f8a3a" : MUTED, "right");
+  text(String(save.best[sim.li]), a.x + a.w - 30, y + 12, 28, "#c0571a", "right");
+  y += L.wide ? 34 : 46;
   if (won && unlockedNow) {
     const v = VEG[unlockedNow];
-    const cr = { x: r.x + 40, y: y + 8, w: r.w - 80, h: 108 };
+    const cr = { x: a.x + 20, y, w: a.w - 40, h: 100 };
     rr(ctx, cr.x, cr.y, cr.w, cr.h, 12);
     fs(ctx, "#fffaf0", 3);
     const pulse = 1 + Math.sin(clock * 4) * 0.05;
     ctx.save();
-    ctx.translate(cr.x + 54, cr.y + cr.h / 2 + 6);
-    ctx.scale(pulse, pulse);
+    ctx.translate(cr.x + 50, cr.y + cr.h / 2 + 6);
+    ctx.scale(pulse * 0.9, pulse * 0.9);
     drawVeg(ctx, unlockedNow, 0, -14, clock);
     ctx.restore();
-    text("Nuovo ortaggio!", cr.x + 108, cr.y + 20, 18, "#c0571a", "left");
-    text(v.name, cr.x + 108, cr.y + 44, 26, "#4a2e1a", "left");
-    wrap(v.desc, cr.w - 124, 16).forEach((ln, i) => text(ln, cr.x + 108, cr.y + 68 + i * 18, 16, "#6a4a2a", "left", 0, BODY));
-    y = cr.y + cr.h;
+    text("Nuovo ortaggio!", cr.x + 100, cr.y + 18, 17, "#c0571a", "left");
+    text(v.name, cr.x + 100, cr.y + 40, 24, INK, "left");
+    wrap(v.desc, cr.w - 112, 15)
+      .slice(0, 3)
+      .forEach((ln, i) => text(ln, cr.x + 100, cr.y + 62 + i * 16, 15, "#6a4a2a", "left", 0, BODY));
   }
-  y += 22;
-  text(`Punteggio orto: ${totalScore()}`, L.W / 2, y, 20, "#4a2e1a");
-  y += 28;
-  drawBoard(L.W / 2, y, 300, L.wide ? 3 : 4);
-  const by = r.y + r.h - 82;
-  if (won && !final && sim.li + 1 < LEVELS.length) button({ x: L.W / 2 + 10, y: by, w: 230, h: 54 }, "Avanti ›", () => startLevel(sim.li + 1), true);
-  else if (!won) button({ x: L.W / 2 + 10, y: by, w: 230, h: 54 }, "Riprova", () => startLevel(sim.li), true);
-  else button({ x: L.W / 2 + 10, y: by, w: 230, h: 54 }, "Rigioca", () => startLevel(sim.li), true);
-  button({ x: L.W / 2 - 240, y: by, w: 230, h: 54 }, "Livelli", () => toLevels(), false);
+  const by = a.y + a.h - 70;
+  if (!(won && unlockedNow)) {
+    // niente ortaggio nuovo: chi ha vinto la partita, in mezzo al pannello
+    const my = (y + by - 50) / 2 + 30;
+    shadow(ctx, cx, my + 2, 34, 0.18);
+    if (won) drawVeg(ctx, sim.lv.unlock ?? "ravanello", cx, my - 14, clock);
+    else drawGnome(ctx, { kind: "base", phase: clock * 1.2, state: "walk", st: 0, armor: 0, maxArmor: 0, hp: 1, maxHp: 1, slow: 0, jumped: false, uid: 7 }, cx, my - 30, clock);
+  }
+  text(`Punteggio orto: ${totalScore()}`, cx, by - 44, 21, INK);
+  text("la somma dei record, va in classifica", cx, by - 23, 14, MUTED, "center", 0, BODY);
+  const bw = (a.w - 48) / 2;
+  if (won && !final && sim.li + 1 < LEVELS.length) button({ x: cx + 8, y: by, w: bw, h: 52 }, "Avanti ›", () => startLevel(sim.li + 1), true, 24);
+  else if (!won) button({ x: cx + 8, y: by, w: bw, h: 52 }, "Riprova", () => startLevel(sim.li), true, 24);
+  else button({ x: cx + 8, y: by, w: bw, h: 52 }, "Rigioca", () => startLevel(sim.li), true, 24);
+  button({ x: cx - 8 - bw, y: by, w: bw, h: 52 }, "Livelli", () => toLevels(), false, 24);
+  drawBigBoard(b);
   ctx.globalAlpha = 1;
 }
 
@@ -1800,6 +1987,7 @@ if (COVER) {
 } else {
   newDemo();
   showForm(true);
+  refreshBoard(false);
   void fontsReady.then(() => {
     bgDirty = true;
     firstLoad = false;

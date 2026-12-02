@@ -54,7 +54,7 @@ Ricetta della pagina: `../tools/itch-page-recipe.md` (Genre `Strategy`, embed 96
 <p>Mattino nell'orto, pomeriggio d'estate, tramonto, temporale, nebbia di notte e l'assedio finale con la luna piena. Ogni livello vinto sblocca un ortaggio nuovo; i progressi restano salvati nel browser. Il punteggio dell'orto è la somma dei record di ogni livello.</p>
 
 <h2>Classifica</h2>
-<p>Prima di giocare scegli un nick (o lascialo vuoto). La classifica pubblica è anonima, il nick lo vedo solo io.</p>
+<p>Prima di giocare scegli un nick (o lascialo vuoto). Il nick compare in classifica.</p>
 
 <h2>Comandi</h2>
 <p>Mouse o dito. Tasti 1-8 per le bustine, Esc annulla, P pausa, M audio. Da telefono: in orizzontale, meglio a schermo intero.</p>

@@ -14,7 +14,7 @@ caselle, gli gnomi entrano da destra, l'acqua è la risorsa, a fine fila c'è un
 - **Livelli**: Mattino nell'orto, Pomeriggio d'estate, Tramonto, Temporale (piove acqua), Nebbia di notte, L'assedio finale.
   Ognuno sblocca un ortaggio. Progressi in localStorage (`orto-assediato-save`).
 - **Punteggio**: punti degli gnomi + bonus vittoria (irrigatori rimasti, acqua avanzata); il punteggio dell'orto è la
-  somma dei record dei livelli ed è quello che va in classifica (`src/scores.ts`, nick facoltativo, pubblica anonima).
+  somma dei record dei livelli ed è quello che va in classifica (`src/scores.ts`, nick facoltativo e visibile in classifica).
 
 ## Codice
 
