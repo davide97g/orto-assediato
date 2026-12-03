@@ -537,6 +537,11 @@ function togglePause() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && screen === "play") togglePause();
 });
+// telefono in verticale: copre tutto un cartello "gira il telefono" (index.html) e la partita si mette in pausa
+const portraitQ = matchMedia("(orientation: portrait) and (pointer: coarse)");
+portraitQ.addEventListener("change", () => {
+  if (portraitQ.matches && screen === "play") togglePause();
+});
 
 // ---------- input ----------
 let isTouch = matchMedia("(pointer: coarse)").matches;
