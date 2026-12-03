@@ -23,6 +23,17 @@ export interface VegDef {
   descEn: string;
 }
 
+// consigli brevi per le schede (bustina tenuta premuta, ortaggio nuovo, nemico nuovo)
+export const VEG_TIP: Record<VegId, string> = {
+  carota: "Piantala a sinistra: spara dritto lungo la sua fila.",
+  ravanello: "Mettili nella prima colonna, a inizio partita: più ravanelli, più acqua.",
+  zucca: "Davanti alle Carote: tiene fermi gli gnomi mentre le Carote tirano.",
+  peperoncino: "Quando una fila è piena di gnomi: scoppia subito e la brucia tutta.",
+  cavolo: "Tira a parabola: scavalca carriole e muri, colpisce chi sta dietro.",
+  cipolla: "In prima linea: chi la morde piange e cambia fila. Spostali dove sei forte.",
+  cetriolo: "Le fette gelate rallentano: ottimo contro lo Gnomone.",
+};
+
 export const VEG: Record<VegId, VegDef> = {
   carota: {
     id: "carota",
@@ -115,6 +126,16 @@ export interface GnomeDef {
   value: number; // punti
   desc: string;
 }
+
+// come batterlo: sulla scheda del nemico nuovo
+export const GNOME_TIP: Record<GnomeId, string> = {
+  base: "Lento: una o due Carote sulla sua fila bastano.",
+  vaso: "Il vaso para i colpi finché non si rompe: più Carote sulla fila, o il Peperoncino.",
+  carriola: "Veloce: la carriola si schianta sul primo ortaggio. Mettigli davanti una Zucca.",
+  molla: "Salta il primo ortaggio che trova: metti davanti una Zucca, le Carote dietro.",
+  gnomone: "1300 punti vita: rallentalo col Cetriolo e tieni tante Carote sulla fila.",
+  re: "Schiaccia tutto: tutte le file piene di Carote e un Peperoncino quando è vicino.",
+};
 
 export const GNOME: Record<GnomeId, GnomeDef> = {
   base: { id: "base", name: "Gnomo Zombie", hp: 200, armor: 0, speed: 15, dps: 60, cost: 1, value: 10, desc: "Lento, testardo, affamato di verdura." },
@@ -307,6 +328,32 @@ export const LEVELS: LevelDef[] = [
     boss: true,
   },
 ];
+
+// Assedio infinito: ondate senza fine, si sblocca vincendo il primo livello. Gli gnomi nuovi entrano man mano
+// (ENDLESS_POOL: da quale ondata e con che peso), un'orda ogni 5 ondate, il Re ogni 20. In classifica: ondate rette.
+export const ENDLESS: LevelDef = {
+  name: "Assedio infinito",
+  sub: "Quante ondate reggi?",
+  theme: "fog",
+  start: 150,
+  sky: 7.5,
+  waves: Infinity,
+  big: [],
+  pool: [["base", 3]],
+  b0: 0.4,
+  b1: 0.42,
+  firstWave: 22,
+  interval: 22,
+};
+export const ENDLESS_POOL: [GnomeId, number, number][] = [
+  ["base", 1, 3],
+  ["vaso", 3, 1.5],
+  ["carriola", 6, 1],
+  ["molla", 9, 1.1],
+  ["gnomone", 13, 0.8],
+];
+export const ENDLESS_BIG = 5;
+export const ENDLESS_BOSS = 20;
 
 // ortaggi disponibili in un livello: i due di partenza più quelli sbloccati prima
 export function seedsFor(li: number): VegId[] {

@@ -1,6 +1,6 @@
 // Simulazione pura (niente DOM): la usano il gioco e il bot di bilanciamento (tools/balance.ts).
 // Coordinate del prato: x 0..720 da sinistra, la fila r ha il centro a y = r*TH + TH/2.
-import { COLS, GNOME, LAWN_W, LEVELS, ROWS, TH, TW, VEG, seedsFor, type GnomeId, type LevelDef, type VegId } from "./data";
+import { COLS, ENDLESS, ENDLESS_BIG, ENDLESS_BOSS, ENDLESS_POOL, GNOME, LAWN_W, LEVELS, ROWS, TH, TW, VEG, seedsFor, type GnomeId, type LevelDef, type VegId } from "./data";
 
 export interface Plant {
   uid: number;
@@ -98,6 +98,7 @@ export type Ev =
   | { k: "sprinkler"; row: number }
   | { k: "wave"; n: number; big: boolean; final: boolean }
   | { k: "warn"; final: boolean }
+  | { k: "arrive"; kind: GnomeId }
   | { k: "groan"; x: number; y: number }
   | { k: "won"; x: number; y: number }
   | { k: "lost"; row: number };
@@ -135,14 +136,18 @@ export class Sim {
   lastDeath = { x: LAWN_W / 2, y: rowY(2) };
   bigWarned = false;
 
-  constructor(li: number, rng: Rng = Math.random) {
+  endless: boolean;
+
+  // endless: gli ortaggi sbloccati (Assedio infinito); senza, il livello li
+  constructor(li: number, rng: Rng = Math.random, endless?: VegId[]) {
     this.li = li;
-    this.lv = LEVELS[li];
+    this.endless = !!endless;
+    this.lv = endless ? ENDLESS : LEVELS[li];
     this.rng = rng;
     this.water = this.lv.start;
     this.grid = Array.from({ length: ROWS }, () => Array<Plant | null>(COLS).fill(null));
     this.sprinklers = Array.from({ length: ROWS }, (_, row) => ({ row, state: "ready" as const, x: -40 }));
-    this.seeds = seedsFor(li).map((id) => ({ id, cd: VEG[id].firstCd, cdMax: VEG[id].firstCd || VEG[id].cd }));
+    this.seeds = (endless ?? seedsFor(li)).map((id) => ({ id, cd: VEG[id].firstCd, cdMax: VEG[id].firstCd || VEG[id].cd }));
     this.nextSky = this.lv.sky ? 4 : Infinity;
   }
 
@@ -210,7 +215,13 @@ export class Sim {
   }
 
   // ---------- ondate ----------
+  /** Ondate rette nell'Assedio infinito: quella in cui l'orto cade non conta. */
+  get held(): number {
+    return Math.max(0, this.wave - 1);
+  }
+
   private waveBig(n: number) {
+    if (this.endless) return n % ENDLESS_BIG === 0;
     return this.lv.big.includes(n) || n === this.lv.waves;
   }
 
@@ -219,13 +230,21 @@ export class Sim {
     const lv = this.lv;
     const big = this.waveBig(n);
     const final = n === lv.waves;
-    let budget = lv.b0 + lv.b1 * n;
+    // Assedio infinito: il budget cresce un po' più che in linea retta, gli gnomi entrano man mano
+    let budget = this.endless ? lv.b0 + lv.b1 * n * (1 + n / 28) : lv.b0 + lv.b1 * n;
+    const pool: [GnomeId, number][] = this.endless ? ENDLESS_POOL.filter(([, from]) => n >= from).map(([k, , w]) => [k, w]) : lv.pool;
     if (big) budget = budget * 1.8 + 1;
     budget = Math.max(1, Math.round(budget));
     const kinds: GnomeId[] = [];
-    if (final && lv.boss) {
+    if ((final && lv.boss) || (this.endless && n % ENDLESS_BOSS === 0)) {
       kinds.push("re");
       budget = Math.max(4, budget - 8);
+    }
+    // Assedio infinito: lo gnomo che entra oggi arriva sicuro
+    const fresh = this.endless ? ENDLESS_POOL.find(([k, from]) => from === n && k !== "base") : undefined;
+    if (fresh) {
+      kinds.push(fresh[0]);
+      budget -= GNOME[fresh[0]].cost;
     }
     // gnomo "nuovo" garantito presto, per farlo conoscere
     if (lv.newGnome && lv.newGnome !== "re" && lv.newGnome !== "base" && n === 2) {
@@ -234,7 +253,7 @@ export class Sim {
     }
     let guard = 0;
     while (budget > 0 && guard++ < 200) {
-      const opts = lv.pool.filter(([k]) => GNOME[k].cost <= budget && (n > 2 || GNOME[k].cost <= 2));
+      const opts = pool.filter(([k]) => GNOME[k].cost <= budget && (n > 2 || GNOME[k].cost <= 2));
       if (!opts.length) break;
       const tot = opts.reduce((a, [, w]) => a + w, 0);
       let r = this.rng() * tot;
@@ -277,7 +296,7 @@ export class Sim {
       maxHp: d.hp,
       armor: d.armor,
       maxArmor: d.armor,
-      speed: d.speed * (this.lv.speedMul ?? 1) * (0.92 + this.rng() * 0.16),
+      speed: d.speed * this.speedMul(wave) * (0.92 + this.rng() * 0.16),
       wave,
       state: "walk",
       st: 0,
@@ -292,7 +311,12 @@ export class Sim {
       chomp: 0,
     };
     this.gnomes.push(g);
+    this.ev.push({ k: "arrive", kind });
     if (this.rng() < 0.35) this.ev.push({ k: "groan", x: g.x, y: g.y });
+  }
+
+  speedMul(wave: number) {
+    return this.endless ? 1 + Math.min(0.25, (wave - 1) * 0.008) : (this.lv.speedMul ?? 1);
   }
 
   waveAliveHp(): number {
@@ -304,7 +328,7 @@ export class Sim {
 
   // avanzamento del livello 0..1 (barra in alto)
   progress(): number {
-    if (this.wave === 0) return 0;
+    if (this.wave === 0 || this.endless) return 0;
     return Math.min(1, (this.wave - 1 + Math.min(1, this.waveT / this.lv.interval)) / (this.lv.waves - 1 || 1));
   }
 
@@ -553,7 +577,7 @@ export class Sim {
 
   private dropBarrow(g: Gnome) {
     g.armor = 0;
-    g.speed = GNOME.base.speed * (this.lv.speedMul ?? 1) * (0.92 + this.rng() * 0.16);
+    g.speed = GNOME.base.speed * this.speedMul(g.wave) * (0.92 + this.rng() * 0.16);
   }
 
   private blocker(g: Gnome): Plant | null {

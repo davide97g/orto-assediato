@@ -1,5 +1,5 @@
 import { initAudio, isMuted, pauseMusic, setDrums, sfx, startMusic, stopMusic, toggleMute } from "./audio";
-import { COLS, GNOME, LAWN_H, LAWN_W, LEVELS, ROWS, TH, TW, VEG, seedsFor, type GnomeId, type Theme, type VegId } from "./data";
+import { COLS, ENDLESS, GNOME, GNOME_TIP, LAWN_H, LAWN_W, LEVELS, ROWS, TH, TW, VEG, VEG_TIP, seedsFor, type GnomeId, type Theme, type VegId } from "./data";
 import { art, artLoaded, spr } from "./art";
 import { OUT, VEG_COLOR, drawCan, drawDrop, drawGnome, drawHoe, drawSprinkler, drawVeg, ell, fs, rr, shadow, type Ctx, type GnomePose } from "./draw";
 import { board, player, setNick, shownName, submit, type Board } from "./scores";
@@ -89,17 +89,26 @@ const toLogical = (cx: number, cy: number) => ({ x: (cx * L.dpr - L.ox) / L.s, y
 const inR = (r: Rect, x: number, y: number, pad = 0) => x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad;
 
 // ---------- salvataggio ----------
-type Save = { open: number; best: number[]; done: boolean[] };
+// endless: record di ondate rette nell'Assedio infinito (è quello che va in classifica); seen: ortaggi e gnomi
+// già presentati con la loro scheda; howto: "Come si gioca" già visto
+type Save = { open: number; best: number[]; done: boolean[]; endless: number; seen: string[]; howto: boolean };
 const SAVE_KEY = "orto-assediato-save";
 function loadSave(): Save {
   try {
     const s = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
     if (s && typeof s.open === "number")
-      return { open: clamp(s.open, 1, LEVELS.length), best: LEVELS.map((_, i) => Number(s.best?.[i]) || 0), done: LEVELS.map((_, i) => !!s.done?.[i]) };
+      return {
+        open: clamp(s.open, 1, LEVELS.length),
+        best: LEVELS.map((_, i) => Number(s.best?.[i]) || 0),
+        done: LEVELS.map((_, i) => !!s.done?.[i]),
+        endless: Number(s.endless) || 0,
+        seen: Array.isArray(s.seen) ? s.seen.filter((x: unknown) => typeof x === "string") : [],
+        howto: !!s.howto,
+      };
   } catch {
     /* storage bloccato */
   }
-  return { open: 1, best: LEVELS.map(() => 0), done: LEVELS.map(() => false) };
+  return { open: 1, best: LEVELS.map(() => 0), done: LEVELS.map(() => false), endless: 0, seen: [], howto: false };
 }
 let save = loadSave();
 function writeSave() {
@@ -109,7 +118,9 @@ function writeSave() {
     /* pazienza */
   }
 }
-const totalScore = () => save.best.reduce((a, b) => a + b, 0);
+const endlessOpen = () => save.done[0];
+// ortaggi sbloccati: quelli dell'ultimo livello aperto più quello che il livello vinto regala
+const unlockedSeeds = () => seedsFor(Math.min(LEVELS.length, save.done.lastIndexOf(true) + 1));
 
 // ---------- nick + classifica ----------
 const nickForm = document.getElementById("nick") as HTMLFormElement;
@@ -140,11 +151,10 @@ function placeForm() {
 }
 let lb: Board | null = null;
 let lbState: "idle" | "loading" | "ok" | "off" = "idle";
-function refreshBoard(sendScore: boolean, kills = 0) {
+// la classifica è l'Assedio infinito: punteggio = record di ondate rette
+function refreshBoard(sendScore: boolean, kills = 0, held = 0) {
   lbState = "loading";
-  const total = totalScore();
-  const doneN = save.done.filter(Boolean).length;
-  const run = sendScore && total > 0 ? submit(total, doneN, kills) : Promise.resolve(null);
+  const run = sendScore && save.endless > 0 ? submit(save.endless, held, kills) : Promise.resolve(null);
   run
     .then(() => board(12))
     .then((b) => {
@@ -171,6 +181,46 @@ let overT = 0;
 let runKills = 0;
 let tutorial = { planted: false, collected: false };
 let firstLoad = true;
+
+// schede che fermano il gioco: come si gioca, ortaggio nuovo, nemico nuovo, Assedio infinito
+type Modal = { k: "howto"; page: number } | { k: "veg"; id: VegId } | { k: "gnome"; id: GnomeId } | { k: "endless" };
+let modal: Modal | null = null;
+let modalT = 0;
+const modals: Modal[] = [];
+const HOWTO_PAGES = 3;
+function queueModal(m: Modal) {
+  modals.push(m);
+  if (!modal) nextModal();
+}
+function nextModal() {
+  modal = modals.shift() ?? null;
+  modalT = 0;
+  if (modal?.k === "gnome") sfx.warn();
+}
+function closeModal() {
+  if (!modal || modalT < 0.35) return;
+  sfx.click();
+  if (modal.k === "howto" && modal.page < HOWTO_PAGES - 1) {
+    modal = { k: "howto", page: modal.page + 1 };
+    modalT = 0;
+    return;
+  }
+  if (modal.k === "howto" && !save.howto) {
+    save.howto = true;
+    writeSave();
+  }
+  nextModal();
+}
+const seen = (id: string) => save.seen.includes(id);
+function markSeen(id: string) {
+  if (seen(id)) return;
+  save.seen.push(id);
+  writeSave();
+}
+// freccia sulla bustina dell'ortaggio appena presentato, finché non la scegli
+let pointVeg: VegId | null = null;
+// bustina tenuta premuta (o col mouse sopra): dopo un attimo compare la sua scheda
+let cardHold: { i: number; t0: number } | null = null;
 
 type Banner = { text: string; sub?: string; t: number; dur: number; color: string };
 let banner: Banner | null = null;
@@ -295,12 +345,19 @@ function handleEvents() {
         shake = Math.max(shake, 0.2);
         say("Irrigatore!", 1.2, "#8fe3ff");
         break;
+      case "arrive":
+        if (!seen(e.kind)) {
+          markSeen(e.kind);
+          queueModal({ k: "gnome", id: e.kind });
+        }
+        break;
       case "wave":
+        if (sim.endless && e.n > 1 && !e.big) say(`Ondata ${e.n}`, 1.4, "#fff6dc");
         if (e.n === 1) {
           sfx.wave();
           say("Arrivano gli gnomi!", 2.2, "#ffe45c");
         } else if (e.big) sfx.wave();
-        setDrums(e.big ? 1 : sim.lv.theme === "storm" ? 0.5 : sim.wave > sim.lv.waves / 2 ? 0.25 : 0);
+        setDrums(e.big ? 1 : sim.lv.theme === "storm" ? 0.5 : sim.endless ? Math.min(0.5, sim.wave / 30) : sim.wave > sim.lv.waves / 2 ? 0.25 : 0);
         break;
       case "warn":
         sfx.warn();
@@ -372,10 +429,18 @@ function toLevels() {
   setDrums(0);
 }
 
-function startLevel(li: number) {
+function startEndless() {
+  startLevel(0, true);
+}
+function restart() {
+  if (sim.endless) startEndless();
+  else startLevel(sim.li);
+}
+
+function startLevel(li: number, endless = false) {
   showForm(false);
   demo = false;
-  sim = new Sim(li);
+  sim = endless ? new Sim(0, Math.random, unlockedSeeds()) : new Sim(li);
   screen = "play";
   selected = null;
   drag = null;
@@ -391,13 +456,28 @@ function startLevel(li: number) {
   lightning = 0;
   nextBolt = 10;
   const lv = sim.lv;
-  say(lv.name, 2.6, "#fff6dc", `Livello ${li + 1} di ${LEVELS.length}`);
-  pendingNewGnome = lv.newGnome ?? null;
+  say(lv.name, 2.6, "#fff6dc", endless ? lv.sub : `Livello ${li + 1} di ${LEVELS.length}`);
+  modals.length = 0;
+  modal = null;
+  pointVeg = null;
+  cardHold = null;
+  // le schede: come si gioca (la prima volta), l'Assedio infinito, gli ortaggi mai presentati
+  if (!endless && li === 0 && !save.howto) queueModal({ k: "howto", page: 0 });
+  if (endless && !seen("endless")) {
+    markSeen("endless");
+    queueModal({ k: "endless" });
+  }
+  // solo l'ultimo sbloccato ha la scheda (carota e ravanello li spiegano "Come si gioca" e gli aiuti del livello 1)
+  const newest = sim.seeds.at(-1)!.id;
+  if (!seen(newest) && (li > 0 || endless)) {
+    queueModal({ k: "veg", id: newest });
+    pointVeg = newest;
+  }
+  for (const s of sim.seeds) markSeen(s.id);
   startMusic(lv.theme);
   setDrums(lv.theme === "storm" ? 0.5 : 0);
   pauseMusic(false);
 }
-let pendingNewGnome: GnomeId | null = null;
 
 let unlockedNow: VegId | null = null;
 let lastScore = 0;
@@ -408,7 +488,23 @@ function finishLevel(won: boolean) {
   drag = null;
   lastScore = sim.score;
   unlockedNow = null;
+  modals.length = 0;
+  modal = null;
+  cardHold = null;
   const li = sim.li;
+  if (sim.endless) {
+    lastScore = sim.held;
+    newBest = lastScore > save.endless;
+    if (newBest) save.endless = lastScore;
+    sfx.lost();
+    shake = 0.5;
+    buzz([80, 60, 160]);
+    screen = "lost";
+    writeSave();
+    stopMusic();
+    refreshBoard(newBest, runKills, lastScore);
+    return;
+  }
   newBest = lastScore > save.best[li];
   if (newBest) save.best[li] = lastScore;
   if (won) {
@@ -426,7 +522,7 @@ function finishLevel(won: boolean) {
   }
   writeSave();
   stopMusic();
-  refreshBoard(true, runKills);
+  refreshBoard(false);
 }
 
 function togglePause() {
@@ -474,6 +570,7 @@ function selectCard(i: number) {
     return false;
   }
   selected = id;
+  if (pointVeg === id) pointVeg = null;
   sfx.pick();
   return true;
 }
@@ -518,9 +615,15 @@ canvas.addEventListener(
     if (e.pointerType === "touch") isTouch = true;
     initAudio();
     e.preventDefault();
-    canvas.setPointerCapture?.(e.pointerId);
+    try {
+      canvas.setPointerCapture?.(e.pointerId);
+    } catch {
+      /* puntatore già sparito */
+    }
     const { x, y } = toLogical(e.clientX, e.clientY);
     hover = { x, y };
+    // una scheda aperta: un tocco qualsiasi va avanti (i suoi bottoni compresi)
+    if (modal) return closeModal();
     for (const b of buttons) {
       if (inR(b.r, x, y, 4)) {
         sfx.click();
@@ -536,6 +639,7 @@ canvas.addEventListener(
     if (d >= 0) return void sim.collect(d);
     const ci = cardIndexAt(x, y);
     if (ci >= 0) {
+      cardHold = { i: ci, t0: clock };
       if (selected === cardId(ci)) {
         selected = null; // ritocco la stessa bustina: la rimetto giù
         return;
@@ -553,6 +657,13 @@ canvas.addEventListener("pointermove", (e) => {
   const { x, y } = toLogical(e.clientX, e.clientY);
   hover = { x, y };
   if (drag && Math.hypot(x - drag.x0, y - drag.y0) > 12) drag.moved = true;
+  if (drag?.moved) cardHold = null;
+  // col mouse la scheda della bustina compare restandoci sopra
+  if (e.pointerType === "mouse" && screen === "play" && !drag) {
+    const ci = cardIndexAt(x, y);
+    if (ci < 0) cardHold = null;
+    else if (cardHold?.i !== ci) cardHold = { i: ci, t0: clock };
+  }
   // col mouse basta passare sulle gocce? no: si clicca, come nell'originale. Ma il cursore cambia.
   if (!isTouch) canvas.style.cursor = screen === "play" && (dropAt(x, y) >= 0 || cardIndexAt(x, y) >= 0 || buttons.some((b) => inR(b.r, x, y))) ? "pointer" : "default";
 });
@@ -562,11 +673,13 @@ const endPointer = (e: PointerEvent) => {
     if (!tryPlace(x, y)) selected = null;
   }
   drag = null;
+  if (e.pointerType !== "mouse") cardHold = null;
   if (e.pointerType === "touch") hover = null;
 };
 canvas.addEventListener("pointerup", endPointer);
 canvas.addEventListener("pointercancel", () => {
   drag = null;
+  cardHold = null;
   hover = null;
 });
 canvas.addEventListener("contextmenu", (e) => {
@@ -586,12 +699,17 @@ window.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   initAudio();
   if (k === "m") return void toggleMute();
+  if (modal) {
+    if (k === "enter" || k === " " || k === "escape") closeModal();
+    return;
+  }
   if (screen === "title" && (k === "enter" || k === " ")) return toLevels();
   if (k === "escape") {
     if (screen === "play" && selected) return void (selected = null);
     if (screen === "play" || screen === "paused") return togglePause();
     if (screen === "levels") return toTitle();
   }
+  if (screen === "levels" && k === "i" && endlessOpen()) return startEndless();
   if (k === "p" && (screen === "play" || screen === "paused")) return togglePause();
   if (screen === "play") {
     const n = Number(k);
@@ -619,7 +737,9 @@ function frame(now: number) {
     fpsN = 0;
   }
   clock += dt;
-  if (screen === "play" || screen === "won" || screen === "lost" || demo) {
+  if (modal) modalT += dt;
+  const frozen = !!modal && screen === "play";
+  if ((screen === "play" || screen === "won" || screen === "lost" || demo) && !frozen) {
     if (screen !== "paused") {
       acc += dt * (screen === "play" ? speed : 1);
       let n = 0;
@@ -631,7 +751,7 @@ function frame(now: number) {
       handleEvents();
     }
   }
-  if (screen !== "paused") updateFx(dt);
+  if (screen !== "paused" && !frozen) updateFx(dt);
   if (screen === "won" || screen === "lost") overT += dt;
   draw();
   requestAnimationFrame(frame);
@@ -652,11 +772,6 @@ function updateFx(dt: number) {
     banner.t += dt;
     if (banner.t > banner.dur) {
       banner = null;
-      if (pendingNewGnome && screen === "play") {
-        const g = GNOME[pendingNewGnome];
-        say(`Nuovo nemico: ${g.name}`, 3, "#ff9a7a", g.desc);
-        pendingNewGnome = null;
-      }
     }
   }
   for (const p of parts) {
@@ -1008,6 +1123,7 @@ function draw() {
   if (screen === "levels") drawLevels();
   if (screen === "paused") drawPause();
   if (screen === "won" || screen === "lost") drawEnd();
+  drawModal();
   if (isTouch && window.innerHeight > window.innerWidth * 1.1 && screen !== "title") {
     rr(ctx, L.W / 2 - 230, L.H - 70, 460, 44, 22);
     ctx.fillStyle = "rgba(30,20,10,.8)";
@@ -1352,7 +1468,27 @@ function drawHud() {
       }
     }
   }
-  // avanzamento con le bandierine delle orde
+  // avanzamento con le bandierine delle orde (nell'Assedio infinito: l'ondata e il record)
+  if (sim.endless) drawEndlessBar();
+  else drawProgress();
+  drawHints(t);
+}
+
+function drawEndlessBar() {
+  const p = L.prog;
+  const label = `Ondata ${Math.max(1, sim.wave)}`;
+  const rec = `record ${save.endless}`;
+  if (L.wide) {
+    text(label, p.x + p.w, p.y + 10, 22, "#fff6dc", "right", 5);
+    text(rec, p.x + p.w - 112, p.y + 11, 15, "#ffe45c", "right", 4);
+  } else {
+    text(`${ENDLESS.name}`, L.lawnX, p.y + p.h / 2, 20, "#fff6dc", "left", 5);
+    text(label, p.x + p.w, p.y + p.h / 2, 26, "#fff6dc", "right", 6);
+    text(rec, p.x + p.w - 130, p.y + p.h / 2 + 1, 17, "#ffe45c", "right", 4);
+  }
+}
+
+function drawProgress() {
   const p = L.prog;
   const lv = sim.lv;
   if (!L.wide) text(`${sim.li + 1}. ${lv.name}`, L.lawnX, p.y + p.h / 2, 20, "#fff6dc", "left", 5);
@@ -1387,8 +1523,11 @@ function drawHud() {
   ctx.lineTo(hx + 2, p.y - p.h * 0.6);
   ctx.lineTo(hx + p.h * 0.55, p.y + p.h * 0.4);
   fs(ctx, "#d8362f", 2);
+}
+
+function drawHints(t: number) {
   // aiuti del primo livello
-  if (sim.li === 0 && screen === "play") {
+  if (sim.li === 0 && !sim.endless && screen === "play" && !modal) {
     let hint = "";
     if (!tutorial.planted) hint = selected ? "Ora tocca una casella dell'orto" : "Scegli la Carota e piantala nell'orto";
     else if (!tutorial.collected && sim.drops.length) hint = "Tocca le gocce d'acqua per raccoglierle";
@@ -1406,6 +1545,15 @@ function drawHud() {
         const bob = Math.sin(t * 6) * 6;
         drawArrow(L.wide ? c.x + c.w + 18 + bob : c.x + c.w / 2, L.wide ? c.y + c.h / 2 : c.y + c.h + 18 + bob, L.wide ? -Math.PI / 2 : 0);
       }
+    }
+  }
+  // freccia sulla bustina dell'ortaggio appena presentato
+  if (pointVeg && screen === "play" && !modal) {
+    const i = sim.seeds.findIndex((s) => s.id === pointVeg);
+    const c = L.cards[i];
+    if (c) {
+      const bob = Math.sin(t * 6) * 6;
+      drawArrow(L.wide ? c.x + c.w + 18 + bob : c.x + c.w / 2, L.wide ? c.y + c.h / 2 : c.y + c.h + 18 + bob, L.wide ? -Math.PI / 2 : 0);
     }
   }
   // trascinamento: l'ortaggio segue il dito
@@ -1431,6 +1579,212 @@ function drawHud() {
     }
     ctx.restore();
   }
+  // sopra a tutto: la scheda della bustina tenuta premuta
+  if (cardHold && screen === "play" && !modal && clock - cardHold.t0 > (isTouch ? 0.3 : 0.45)) drawCardInfo(cardHold.i);
+}
+
+// scheda della bustina tenuta premuta: nome, costo, ricarica, cosa fa e un consiglio
+function drawCardInfo(i: number) {
+  const c = L.cards[i];
+  if (!c) return;
+  const id = cardId(i);
+  const w = 330;
+  const title = id === "zappa" ? "Zappa" : VEG[id].name;
+  const desc = id === "zappa" ? "Toglie un ortaggio dall'orto per fare spazio. L'acqua spesa non torna." : VEG[id].desc;
+  const tip = id === "zappa" ? "" : VEG_TIP[id];
+  const dl = wrap(desc, w - 32, 17);
+  const tl = tip ? wrap(tip, w - 44, 16) : [];
+  const h = 58 + dl.length * 21 + (tl.length ? 16 + tl.length * 20 : 0) + 14;
+  const x = L.wide ? c.x + c.w + 14 : clamp(c.x + c.w / 2 - w / 2, 8, L.W - w - 8);
+  const y = L.wide ? clamp(c.y + c.h / 2 - h / 2, 4, L.H - h - 4) : c.y + c.h + 14;
+  rr(ctx, x, y + 4, w, h, 14);
+  ctx.fillStyle = "rgba(30,15,5,.4)";
+  ctx.fill();
+  rr(ctx, x, y, w, h, 14);
+  fs(ctx, "#fffaf0", 3);
+  text(fit(title, w - 32, 22), x + 16, y + 22, 22, INK, "left");
+  if (id !== "zappa") text(`${VEG[id].cost} gocce · ricarica ${VEG[id].cd} s`, x + 16, y + 44, 15, "#1f5f8f", "left", 0, BODY);
+  let ty = y + 68;
+  for (const ln of dl) (text(ln, x + 16, ty, 17, "#4a3a2a", "left", 0, BODY), (ty += 21));
+  if (tl.length) {
+    rr(ctx, x + 10, ty - 8, w - 20, tl.length * 20 + 12, 8);
+    ctx.fillStyle = "#e6f4d6";
+    ctx.fill();
+    for (const ln of tl) (text(ln, x + 22, ty + 6, 16, "#3f6e2e", "left", 0, BODY), (ty += 20));
+  }
+}
+
+// ---------- schede che fermano il gioco ----------
+function modalContent(m: Modal): { kicker: string; kColor: string; title: string; lines: string[]; tip?: string; art: (x: number, y: number) => void; btn: string } {
+  const hold = isTouch ? "Tieni premuta una bustina per leggere cosa fa." : "Resta col mouse su una bustina per leggere cosa fa.";
+  switch (m.k) {
+    case "howto": {
+      const last = m.page === HOWTO_PAGES - 1;
+      const btn = last ? (screen === "play" ? "Gioca!" : "Ho capito") : "Avanti ›";
+      const kicker = `Come si gioca · ${m.page + 1} di ${HOWTO_PAGES}`;
+      if (m.page === 0)
+        return {
+          kicker,
+          kColor: "#1f5f8f",
+          title: "L'acqua è tutto",
+          lines: ["Tocca le gocce che cadono dal cielo e quelle spruzzate dai Ravanelli.", "Ogni ortaggio costa acqua: il numero blu sulla sua bustina."],
+          tip: "All'inizio pianta tanti Ravanelli: più acqua, più ortaggi.",
+          art: (x, y) => {
+            drawCan(ctx, x, y + 10, 2.2);
+            drawDrop(ctx, x - 60, y - 70, 16, clock);
+            drawDrop(ctx, x + 55, y - 90, 13, clock + 1);
+            drawDrop(ctx, x + 70, y - 30, 11, clock + 2);
+          },
+          btn,
+        };
+      if (m.page === 1)
+        return {
+          kicker,
+          kColor: "#1f5f8f",
+          title: "Pianta sulle file",
+          lines: ["Scegli una bustina, poi tocca una casella dell'orto (o trascinala lì).", "Ogni ortaggio difende solo la sua fila: guarda da dove arrivano gli gnomi."],
+          tip: hold,
+          art: (x, y) => {
+            shadow(ctx, x - 45, y + 58, 34);
+            drawVeg(ctx, "carota", x - 45, y + 30, clock);
+            shadow(ctx, x + 50, y + 58, 30);
+            drawVeg(ctx, "ravanello", x + 50, y + 30, clock + 1);
+            drawShot("dart", x + 20, y - 20, 0);
+          },
+          btn,
+        };
+      return {
+        kicker,
+        kColor: "#1f5f8f",
+        title: "Non farli entrare",
+        lines: ["Gli gnomi entrano da destra e si mangiano gli ortaggi.", "Se uno arriva in fondo, l'irrigatore pulisce la fila. Ma solo una volta: il secondo entra e hai perso."],
+        tip: "Reggi tutte le ondate e l'orto è salvo.",
+        art: (x, y) => {
+          drawSprinkler(ctx, x - 60, y + 30, "ready", clock);
+          drawGnome(ctx, { kind: "base", phase: clock * 1.2, state: "walk", st: 0, armor: 0, maxArmor: 0, hp: 1, maxHp: 1, slow: 0, jumped: false, uid: 3 }, x + 45, y + 20, clock);
+        },
+        btn,
+      };
+    }
+    case "veg": {
+      const v = VEG[m.id];
+      return {
+        kicker: "Nuovo ortaggio!",
+        kColor: "#3f8a3a",
+        title: v.name,
+        lines: [v.desc, `Costa ${v.cost} gocce, la bustina si ricarica in ${v.cd} secondi.`],
+        tip: VEG_TIP[m.id],
+        art: (x, y) => {
+          shadow(ctx, x, y + 62, 44);
+          ctx.save();
+          ctx.translate(x, y + 30);
+          ctx.scale(1.5, 1.5);
+          drawVeg(ctx, m.id, 0, -10, clock);
+          ctx.restore();
+        },
+        btn: "Ho capito",
+      };
+    }
+    case "gnome": {
+      const g = GNOME[m.id];
+      return {
+        kicker: "Nuovo nemico!",
+        kColor: "#d8362f",
+        title: g.name,
+        lines: [g.desc],
+        tip: `Come batterlo: ${GNOME_TIP[m.id]}`,
+        art: (x, y) => {
+          const sc = m.id === "re" ? 0.8 : m.id === "gnomone" ? 1 : 1.35;
+          shadow(ctx, x, y + 70, 46);
+          ctx.save();
+          ctx.translate(x, y + 60);
+          ctx.scale(sc, sc);
+          drawGnome(ctx, { kind: m.id, phase: clock * 1.2, state: "walk", st: 0, armor: 1, maxArmor: 1, hp: 1, maxHp: 1, slow: 0, jumped: false, uid: 5 }, 0, -40, clock);
+          ctx.restore();
+        },
+        btn: "Ho capito",
+      };
+    }
+    case "endless":
+      return {
+        kicker: "Nuova modalità",
+        kColor: "#c0571a",
+        title: ENDLESS.name,
+        lines: ["Le ondate non finiscono mai e diventano sempre più forti.", "Ogni 5 ondate un'orda, ogni 20 il Re degli Gnomi. Hai gli ortaggi che hai sbloccato."],
+        tip: "In classifica conta quante ondate reggi.",
+        art: (x, y) => {
+          ctx.save();
+          ctx.translate(x - 30, y + 60);
+          ctx.scale(0.7, 0.7);
+          drawGnome(ctx, { kind: "re", phase: clock, state: "walk", st: 0, armor: 0, maxArmor: 0, hp: 1, maxHp: 1, slow: 0, jumped: false, uid: 6 }, 0, -40, clock);
+          ctx.restore();
+          drawGnome(ctx, { kind: "vaso", phase: clock * 1.3, state: "walk", st: 0, armor: 1, maxArmor: 1, hp: 1, maxHp: 1, slow: 0, jumped: false, uid: 7 }, x + 60, y + 30, clock);
+        },
+        btn: "Via!",
+      };
+  }
+}
+
+function drawModal() {
+  if (!modal) return;
+  const k = ease(modalT / 0.3);
+  ctx.fillStyle = `rgba(20,15,10,${0.6 * k})`;
+  ctx.fillRect(-2000, -2000, 6000, 6000);
+  const c = modalContent(modal);
+  const w = 760;
+  const h = L.wide ? 420 : 470;
+  const r = { x: L.W / 2 - w / 2, y: (L.H - h) / 2 + (1 - k) * 30, w, h };
+  ctx.globalAlpha = k;
+  woodBoard(r);
+  const inner = { x: r.x + 14, y: r.y + 14, w: r.w - 28, h: r.h - 28 };
+  rr(ctx, inner.x, inner.y, inner.w, inner.h, 12);
+  fs(ctx, "#f6e7c4", 3);
+  // a sinistra il disegno, a destra le parole
+  const ax = inner.x + 130;
+  const ay = inner.y + inner.h / 2 - 30;
+  ell(ctx, ax, ay + 10, 112, 112);
+  ctx.fillStyle = "#e6dcc0";
+  ctx.fill();
+  c.art(ax, ay);
+  const tx = inner.x + 270;
+  const tw = inner.x + inner.w - tx - 22;
+  let y = inner.y + 40;
+  text(c.kicker, tx, y, 19, c.kColor, "left");
+  y += 40;
+  text(c.title, tx, y, fitSize(c.title, tw, 40), INK, "left", 0);
+  y += 42;
+  for (const line of c.lines)
+    for (const ln of wrap(line, tw, 20)) {
+      text(ln, tx, y, 20, "#4a3a2a", "left", 0, BODY);
+      y += 26;
+    }
+  if (c.tip) {
+    const tl = wrap(c.tip, tw - 28, 19);
+    y += 6;
+    rr(ctx, tx - 4, y - 18, tw + 8, tl.length * 25 + 16, 10);
+    ctx.fillStyle = modal.k === "gnome" ? "#fde3d6" : "#e6f4d6";
+    ctx.fill();
+    for (const ln of tl) {
+      text(ln, tx + 10, y + 1, 19, modal.k === "gnome" ? "#a0331f" : "#3f6e2e", "left", 0, BODY);
+      y += 25;
+    }
+  }
+  // bottone (si chiude toccando ovunque) e pallini delle pagine
+  const bw = 220;
+  const br = { x: inner.x + inner.w - bw - 18, y: inner.y + inner.h - 66, w: bw, h: 52 };
+  rr(ctx, br.x, br.y + 5, br.w, br.h, 14);
+  ctx.fillStyle = "rgba(30,15,5,.4)";
+  ctx.fill();
+  rr(ctx, br.x, br.y, br.w, br.h, 14);
+  fs(ctx, "#f28a1e", 3);
+  text(c.btn, br.x + br.w / 2, br.y + br.h / 2 + 1, 26, "#fff", "center", 5);
+  if (modal.k === "howto")
+    for (let i = 0; i < HOWTO_PAGES; i++) {
+      ell(ctx, tx + 8 + i * 22, br.y + br.h / 2, 6, 6);
+      fs(ctx, i === modal.page ? "#f28a1e" : "#d8c8a4", 2);
+    }
+  else text(isTouch ? "tocca per continuare" : "clic o Invio per continuare", tx, br.y + br.h / 2 + 1, 15, MUTED, "left", 0, BODY);
+  ctx.globalAlpha = 1;
 }
 
 function drawArrow(x: number, y: number, rot: number) {
@@ -1574,7 +1928,7 @@ function drawTitle() {
   // classifica in piccolo a sinistra del nick (il modulo sta al centro)
   const m = L.wide ? { x: 22, y: 222, w: 232, h: 184 } : { x: 22, y: 316, w: 232, h: 210 };
   panel(m, "#f6e7c4", 14);
-  text("Classifica", m.x + m.w / 2, m.y + 22, 20, "#4a2e1a");
+  text("Classifica · ondate", m.x + m.w / 2, m.y + 22, 20, "#4a2e1a");
   drawBoard(m.x + 12, m.y + 42, m.w - 24, L.wide ? 5 : 6, 26, 15, false);
 }
 
@@ -1650,16 +2004,25 @@ function drawLevels() {
     }
     ctx.restore();
   });
-  // classifica e punteggio a destra
+  // a destra l'Assedio infinito: record, bottone, classifica (ondate rette)
   const px = gx + 3 * (gw + gap) + 6;
   const pr = { x: px, y: gy, w: L.W - px - 30, h: gh * 2 + gap };
   panel(pr, "#f6e7c4", 14);
-  text("Punteggio orto", pr.x + pr.w / 2, pr.y + 26, 22, "#4a2e1a");
-  text(String(totalScore()), pr.x + pr.w / 2, pr.y + 60, 40, "#f28a1e", "center", 6);
-  text("Classifica", pr.x + pr.w / 2, pr.y + 104, 20, "#4a2e1a");
-  drawBoard(pr.x + 14, pr.y + 122, pr.w - 28, L.wide ? 6 : 7, L.wide ? 26 : 28, 16, true);
+  const pcx = pr.x + pr.w / 2;
+  text(ENDLESS.name, pcx, pr.y + 26, 24, "#c0571a");
+  if (endlessOpen()) {
+    text(save.endless ? `Record: ${save.endless} ${save.endless === 1 ? "ondata" : "ondate"}` : ENDLESS.sub, pcx, pr.y + 52, 17, INK, "center", 0, BODY);
+    button({ x: pr.x + 16, y: pr.y + 68, w: pr.w - 32, h: 50 }, "Gioca ›", startEndless, true, 24);
+  } else {
+    wrap("Vinci il livello 1 per sbloccarlo: ondate senza fine, quante ne reggi?", pr.w - 30, 16).forEach((ln, i) =>
+      text(ln, pcx, pr.y + 54 + i * 20, 16, MUTED, "center", 0, BODY),
+    );
+  }
+  text("Classifica · ondate", pcx, pr.y + 142, 19, "#4a2e1a");
+  drawBoard(pr.x + 14, pr.y + 160, pr.w - 28, L.wide ? 5 : 6, L.wide ? 26 : 28, 16, true);
   const by = gy + gh * 2 + gap + (L.wide ? 14 : 24);
   button({ x: gx, y: by, w: 150, h: 48 }, "‹ Titolo", toTitle, false, 22);
+  button({ x: gx + 166, y: by, w: 210, h: 48 }, "Come si gioca", () => queueModal({ k: "howto", page: 0 }), false, 22);
   text(isMuted() ? "Audio spento (M)" : "Audio acceso (M)", L.W - 30, by + 24, 16, "#fff6dc", "right", 4, FONT);
 }
 
@@ -1856,7 +2219,7 @@ function drawPause() {
   const cy = L.H / 2;
   text("Pausa", L.W / 2, cy - 110, 60, "#fff6dc", "center", 10);
   button({ x: L.W / 2 - 130, y: cy - 60, w: 260, h: 54 }, "Riprendi", togglePause, true);
-  button({ x: L.W / 2 - 130, y: cy + 6, w: 260, h: 50 }, "Ricomincia", () => startLevel(sim.li), false, 22);
+  button({ x: L.W / 2 - 130, y: cy + 6, w: 260, h: 50 }, "Ricomincia", restart, false, 22);
   button({ x: L.W / 2 - 130, y: cy + 68, w: 260, h: 50 }, "Livelli", () => toLevels(), false, 22);
   text(isMuted() ? "Audio spento: M o il tasto in alto" : "M spegne l'audio", L.W / 2, cy + 150, 17, "#fff6dc", "center", 4);
 }
@@ -1882,19 +2245,21 @@ function drawEnd() {
   }
   const cx = a.x + a.w / 2;
   let y = a.y + (L.wide ? 38 : 50);
-  const title = final ? "Hai salvato l'orto!" : won ? "Orto salvo!" : "Gli gnomi sono in casa!";
+  const inf = sim.endless;
+  const title = inf ? "L'orto è caduto!" : final ? "Hai salvato l'orto!" : won ? "Orto salvo!" : "Gli gnomi sono in casa!";
   text(title, cx, y, fitSize(title, a.w - 40, 44), won ? "#8fd16a" : "#ff7a5c", "center", 9);
   y += 40;
-  if (final) text("Il Re degli Gnomi è tornato sotto terra.", cx, y, fitSize("Il Re degli Gnomi è tornato sotto terra.", a.w - 30, 19), INK);
+  if (inf) text(`${ENDLESS.name} · ${runKills} gnomi fermati`, cx, y, 19, INK);
+  else if (final) text("Il Re degli Gnomi è tornato sotto terra.", cx, y, fitSize("Il Re degli Gnomi è tornato sotto terra.", a.w - 30, 19), INK);
   else if (!won) text(`Ondata ${Math.max(1, sim.wave)} di ${sim.lv.waves} · ${runKills} gnomi fermati`, cx, y, 19, INK);
   else text(`${sim.lv.name} · livello ${sim.li + 1}`, cx, y, 19, INK);
   y += L.wide ? 44 : 56;
   // punteggio della partita e record del livello
   text(String(lastScore), a.x + 30, y, 56, "#f28a1e", "left", 7);
   ctx.font = `56px ${FONT}`;
-  text("punti", a.x + 38 + ctx.measureText(String(lastScore)).width, y + 12, 20, INK, "left");
+  text(inf ? (lastScore === 1 ? "ondata retta" : "ondate rette") : "punti", a.x + 38 + ctx.measureText(String(lastScore)).width, y + 12, 20, INK, "left");
   text(newBest ? "NUOVO RECORD!" : "RECORD", a.x + a.w - 30, y - 14, 15, newBest ? "#3f8a3a" : MUTED, "right");
-  text(String(save.best[sim.li]), a.x + a.w - 30, y + 12, 28, "#c0571a", "right");
+  text(String(inf ? save.endless : save.best[sim.li]), a.x + a.w - 30, y + 12, 28, "#c0571a", "right");
   y += L.wide ? 34 : 46;
   if (won && unlockedNow) {
     const v = VEG[unlockedNow];
@@ -1919,12 +2284,15 @@ function drawEnd() {
     const my = (y + by - 50) / 2 + 30;
     shadow(ctx, cx, my + 2, 34, 0.18);
     if (won) drawVeg(ctx, sim.lv.unlock ?? "ravanello", cx, my - 14, clock);
+    else if (inf) drawGnome(ctx, { kind: "vaso", phase: clock * 1.2, state: "walk", st: 0, armor: 1, maxArmor: 1, hp: 1, maxHp: 1, slow: 0, jumped: false, uid: 7 }, cx, my - 30, clock);
     else drawGnome(ctx, { kind: "base", phase: clock * 1.2, state: "walk", st: 0, armor: 0, maxArmor: 0, hp: 1, maxHp: 1, slow: 0, jumped: false, uid: 7 }, cx, my - 30, clock);
   }
-  text(`Punteggio orto: ${totalScore()}`, cx, by - 44, 21, INK);
-  text("la somma dei record, va in classifica", cx, by - 23, 14, MUTED, "center", 0, BODY);
+  // la classifica è l'Assedio infinito: dopo un livello si ricorda dov'è
+  if (inf) text(newBest ? "Il record va in classifica!" : `In classifica vale il record: ${save.endless}`, cx, by - 30, 18, newBest ? "#3f8a3a" : INK, "center", 0, BODY);
+  else if (endlessOpen()) text(`La classifica è l'${ENDLESS.name}: lo trovi tra i livelli`, cx, by - 30, fitSize(`La classifica è l'${ENDLESS.name}: lo trovi tra i livelli`, a.w - 30, 17, BODY), MUTED, "center", 0, BODY);
   const bw = (a.w - 48) / 2;
-  if (won && !final && sim.li + 1 < LEVELS.length) button({ x: cx + 8, y: by, w: bw, h: 52 }, "Avanti ›", () => startLevel(sim.li + 1), true, 24);
+  if (inf) button({ x: cx + 8, y: by, w: bw, h: 52 }, "Riprova", startEndless, true, 24);
+  else if (won && !final && sim.li + 1 < LEVELS.length) button({ x: cx + 8, y: by, w: bw, h: 52 }, "Avanti ›", () => startLevel(sim.li + 1), true, 24);
   else if (!won) button({ x: cx + 8, y: by, w: bw, h: 52 }, "Riprova", () => startLevel(sim.li), true, 24);
   else button({ x: cx + 8, y: by, w: bw, h: 52 }, "Rigioca", () => startLevel(sim.li), true, 24);
   button({ x: cx - 8 - bw, y: by, w: bw, h: 52 }, "Livelli", () => toLevels(), false, 24);
@@ -2013,6 +2381,15 @@ if (location.hostname === "localhost" || location.hostname === "127.0.0.1")
         return save;
       },
       start: (li: number) => startLevel(li),
+      endless: () => startEndless(),
+      get modal() {
+        return modal;
+      },
+      close: () => {
+        modalT = 1;
+        closeModal();
+      },
+      hold: (i: number) => (cardHold = { i, t0: -10 }),
       levels: () => toLevels(),
       speed: (n: number) => (speed = n),
       unlockAll: () => {

@@ -1,6 +1,6 @@
 // Bilanciamento senza browser: bot che giocano ogni livello con la simulazione vera.
 // bun tools/balance.ts [partite per livello]
-import { COLS, GNOME, LEVELS, ROWS, VEG, type VegId } from "../src/data";
+import { COLS, GNOME, LEVELS, ROWS, VEG, seedsFor, type VegId } from "../src/data";
 import { Sim } from "../src/sim";
 
 function mulberry(seed: number) {
@@ -22,14 +22,14 @@ export const SKILLS: Skill[] = [
 
 const SHOOTERS: VegId[] = ["cetriolo", "cavolo", "carota"];
 
-export function play(li: number, sk: Skill, seed: number) {
+export function play(li: number, sk: Skill, seed: number, endless?: VegId[]) {
   const rng = mulberry(seed);
-  const s = new Sim(li, rng);
+  const s = new Sim(li, rng, endless);
   const seen = new Map<number, number>();
   const has = (id: VegId) => s.seeds.some((x) => x.id === id);
   let thinkAt = 0;
   const dt = 1 / 60;
-  while (s.state === "play" && s.t < 1500) {
+  while (s.state === "play" && s.t < (endless ? 6000 : 1500)) {
     s.step(dt);
     s.ev.length = 0;
     for (const d of s.drops) {
@@ -67,7 +67,7 @@ export function play(li: number, sk: Skill, seed: number) {
       }
     }
     if (did) continue;
-    if (count("ravanello") < sk.radish && s.t < 260) {
+    if (count("ravanello") < sk.radish && s.t < (endless ? 400 : 260)) {
       for (let r = 0; r < ROWS && !did; r++) did = tryAt("ravanello", (r + 2) % ROWS, [0]);
       for (let r = 0; r < ROWS && !did; r++) did = tryAt("ravanello", (r + 2) % ROWS, [1]);
       if (did) continue;
@@ -85,7 +85,7 @@ export function play(li: number, sk: Skill, seed: number) {
         if (tryAt(k, r, [1, 2, 3, 4, 5, 0])) break;
       }
   }
-  return { won: s.state === "won", t: s.t, used: s.sprinklers.filter((x) => x.state !== "ready").length, score: s.score, wave: s.wave };
+  return { won: s.state === "won", t: s.t, used: s.sprinklers.filter((x) => x.state !== "ready").length, score: s.score, wave: s.wave, held: s.held };
 }
 
 if (import.meta.main) {
@@ -109,6 +109,20 @@ if (import.meta.main) {
       line.push(
         `${sk.name} ${String(Math.round((w / N) * 100)).padStart(3)}% irr ${(used / N).toFixed(1)} ${Math.round(t / N)}s pts ${Math.round(sc / N)}${waves.length ? ` (perde ~onda ${Math.round(waves.reduce((a, b) => a + b, 0) / waves.length)})` : ""}`,
       );
+    }
+    console.log(line.join(" | "));
+  }
+  // Assedio infinito: con i 2 ortaggi di partenza + zucca (dopo il livello 1) e con tutti
+  for (const [label, seeds] of [
+    ["inf. L1", seedsFor(1)],
+    ["inf. tutti", seedsFor(LEVELS.length)],
+  ] as const) {
+    const line = [label.padEnd(23)];
+    for (const sk of SKILLS) {
+      const held: number[] = [];
+      for (let i = 0; i < N; i++) held.push(play(0, sk, 5000 + i * 7919, [...seeds]).held);
+      held.sort((a, b) => a - b);
+      line.push(`${sk.name} ondate ~${Math.round(held.reduce((a, b) => a + b, 0) / N)} (min ${held[0]}, max ${held.at(-1)})`);
     }
     console.log(line.join(" | "));
   }
